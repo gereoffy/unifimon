@@ -68,15 +68,15 @@ const COLS = {
   cl: [
     ["Client", c => c.nm || c.hn || vend(c) || c.m, c => cell(c, c.nm || c.hn || vend(c) || c.m)], ["Identity", c => c.id], ["SSID", c => c.s], ["AP", c => devName(c.ap)],
     ["Band", c => c.b, c => `${c.b}G`], ["Ch.", c => c.ch, null, 1], ["Wi-Fi", c => c.g, null, 1],
-    ["Signal dBm", c => c.sig, null, 1], ["Down Mbps", c => c.tx, c => link(c.tx), 1], ["Up Mbps", c => c.rx, c => link(c.rx), 1],
-    ["Download", c => c.dn, c => bps(c.dn), 1], ["Upload", c => c.ul, c => bps(c.ul), 1], ["Experience %", c => c.sat, null, 1],
+    ["Signal", c => c.sig, null, 1, "dBm"], ["Down", c => c.dn, c => bps(c.dn), 1, "current traffic to the client, bit/s"], ["Up", c => c.ul, c => bps(c.ul), 1, "current traffic from the client, bit/s"],
+    ["Exp%", c => c.sat, null, 1, "Wi-Fi experience score reported by the AP"],
     ["Uptime", c => c.up, c => dur(c.up), 1], ["VLAN", c => c.vl, null, 1], ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m]],
   wd: [
     ["Client", cname, c => cell(c, cname(c))], ["Switch/port", wport], ["Port name", c => c.pn], ["Type", c => c.ph ? "phone" : null], ["VLAN", c => c.vl, c => c.vls.join(", "), 1],
     ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m], ["Uptime", c => c.up, c => dur(c.up), 1]],
   ev: [
     ["Time", e => e.t, e => typeof e.t === "string" ? e.t : new Date(e.t * 1000).toLocaleTimeString("en-GB")], ["Event", e => e.type, e => EV[e.type] || e.type],
-    ["MAC", e => e.m], ["Hostname", e => e.hn], ["Identity", e => e.id], ["AP", e => e.apn], ["SSID", e => e.s], ["Band", e => e.b, e => e.b ? e.b + "G" : "–"], ["Signal dBm", e => e.rssi, null, 1], ["Details", e => e.why], ["IP", e => e.ip]],
+    ["MAC", e => e.m], ["Hostname", e => e.hn], ["Identity", e => e.id], ["AP", e => e.apn], ["SSID", e => e.s], ["Band", e => e.b, e => e.b ? e.b + "G" : "–"], ["Signal", e => e.rssi, null, 1, "dBm"], ["Details", e => e.why], ["IP", e => e.ip]],
 };
 const EV = { restart: "↻ restart", port_down: "↓ port down", port_up: "↑ port up", port_flap: "⇅ port flapping", port_dev: "+ device on port", failure: "✕ failed", "soft failure": "! soft failure", success: "connected", association: "associating", sta_leave: "disconnected", sta_roam: "roamed", fixup: "recovered", "dns timeout": "! DNS timeout" };
 const DEFSORT = { ap: [3, -1], sw: [0, 1], cl: [0, 1], wd: [1, 1], ev: [0, -1] };
@@ -255,7 +255,7 @@ function render() {
   const r = rows(), cur = sort[tab] || DEFSORT[tab], box = $("list"), y = box.scrollTop, x = box.scrollLeft;
   // amire a csempe szűr, az minden sorban ugyanaz lenne: azt az oszlopot nem mutatjuk
   const all = COLS[tab], noId = flt && flt[0] === "s" && status.eap && !status.eap.includes(flt[1]);     // 802.1X nélkül nincs azonosító
-  const ports = tab === "ev" && flt, skip = ports ? ["Identity", "AP", "SSID", "Band", "Signal dBm"] : !flt ? [] : [{ s: "SSID", b: "Band", ph: "Type" }[flt[0]], noId ? "Identity" : null];
+  const ports = tab === "ev" && flt, skip = ports ? ["Identity", "AP", "SSID", "Band", "Signal"] : !flt ? [] : [{ s: "SSID", b: "Band", ph: "Type" }[flt[0]], noId ? "Identity" : null];
   const idx = all.map((c, i) => i).filter(i => !skip.includes(all[i][0])), cols = idx.map(i => ports && all[i][0] === "Hostname" ? ["Switch/port", ...all[i].slice(1)] : all[i]);
   const t = table(cols, r.slice(0, limit), v => { const m = v.mac || v.m; sel = sel === m ? null : m; dirty = true; render(); },
     k => { const i = idx[k]; sort[tab] = [i, cur[0] === i ? -cur[1] : all[i][3] || all[i][4] ? -1 : 1]; dirty = true; render(); }, [idx.indexOf(cur[0]), cur[1]]);

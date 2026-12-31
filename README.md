@@ -14,6 +14,8 @@ The code comments are in Hungarian.
 
 ![Access point list](screenshots/access-points.png)
 
+![Wi-Fi client list, sorted by download traffic](screenshots/wifi-clients.png)
+
 ![Switch panel with a port that has just come up](screenshots/switch.png)
 
 *All names, addresses and devices in the pictures are made up.*
@@ -116,7 +118,7 @@ The page shows personal data: user identities, device names, MAC addresses and w
 | `inform.py` | inform packet format, encryption, reading keys from the database |
 | `state.py` | current state of devices, ports, clients and events |
 | `evlog.py` | event log and search |
-| `oui.py`, `macvendor.txt` | MAC vendor lookup (prefix, year, name); names from the public IEEE registries, years from maclookup.app |
+| `oui.py`, `macvendor.txt` | MAC vendor lookup (prefix, year, name); names from the public IEEE registries |
 | `static/` | the web page, plain JavaScript without a build step |
 | `redirect.sh` | the iptables rule |
 | `informtop.py` | separate, read-only command line tool: clients per AP and SSID by listening passively |
