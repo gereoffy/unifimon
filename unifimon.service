@@ -1,0 +1,40 @@
+# /etc/systemd/system/unifimon.service
+# The redirect rule lives and dies with the service: if the proxy stops, crashes or hangs (watchdog),
+# ExecStopPost removes the rule, and the devices talk to the controller directly again.
+[Unit]
+Description=UniFi status page and inform proxy
+After=network-online.target unifi.service
+Wants=network-online.target
+
+[Service]
+# address, password and all other settings are in /opt/unifimon/local.py (see local.example.py)
+Type=notify
+User=unifimon
+WorkingDirectory=/opt/unifimon
+LogsDirectory=unifimon
+LogsDirectoryMode=0750
+# REDIRECT_IPS: device addresses separated by spaces; "all" = every device; empty = no redirect (the page stays empty)
+EnvironmentFile=-/etc/default/unifimon
+ExecStart=/usr/bin/python3 /opt/unifimon/unifimon.py --event-log /var/log/unifimon/events.tsv
+# "+": only the redirect rule is set and removed as root
+ExecStartPost=+/bin/sh -c 'case "$REDIRECT_IPS" in "") ;; all) exec ./redirect.sh on ;; *) exec ./redirect.sh on $REDIRECT_IPS ;; esac'
+ExecStopPost=+/opt/unifimon/redirect.sh off
+Restart=always
+RestartSec=5
+WatchdogSec=30
+TimeoutStartSec=120
+# The program itself needs no privileges and writes nothing but its log directory.
+# If the controller runs in an LXC container (LXC in local.py), delete User= above and this block: lxc-attach needs root.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# helyi beallitasok, jelszo, naplok: belso es szemelyes adatok, soha ne keruljenek a repoba
+local.py
+*.auth
+events.tsv*
+*.log
+*.pcap
+
+__pycache__/
+*.pyc
+.DS_Store
+.claude/

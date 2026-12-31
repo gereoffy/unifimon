@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unifimon</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="tiles" aria-label="Views"></nav>
+<header>
+  <span id="qbox"><input id="q" type="search" placeholder="Filter: name, IP, MAC, SSID, identity…" aria-label="Filter" autocomplete="off"><button id="qx" type="button" aria-label="Clear" data-tip="Clear" hidden>×</button></span>
+  <span id="count" role="status"></span>
+  <select id="site" aria-label="Site"></select>
+  <span id="find" hidden><select id="days" aria-label="Period"><option value="1">today</option><option value="2">2 days</option><option value="7">7 days</option><option value="31">30 days</option></select>
+  <button id="go">Search the log</button>
+  <label><input type="checkbox" id="ports"> switch ports only</label></span>
+  <span id="conn" role="status">connecting…</span>
+</header>
+<main>
+  <div id="list"></div>
+  <aside id="detail" hidden></aside>
+</main>
+<footer id="foot"></footer>
+<div id="tip" role="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

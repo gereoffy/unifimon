@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 496" width="1040" height="496" role="img" aria-labelledby="t d">
+<title id="t">unifimon architecture</title>
+<desc id="d">Access points and switches report to the unifimon proxy every 10 seconds. The proxy answers most reports itself and forwards about a quarter of them, unchanged, to the UniFi controller. It reads device keys and names from the controller's MongoDB, and feeds a web page and an event log. It can ask a switch for an immediate report with a small UDP packet. SSH from the controller reaches the devices directly, not through the proxy. If unifimon stops, the devices talk to the controller directly.</desc>
+<style>
+  svg { --bg: #ffffff; --box: #f4f6f9; --main: #e4eefb; --line: #c5ccd6; --ink: #191919; --ink2: #5c6370; --blue: #257de0; --orange: #f47230; }
+  @media (prefers-color-scheme: dark) { svg { --bg: #111418; --box: #1b1f26; --main: #1c2c42; --line: #3a424e; --ink: #efefef; --ink2: #a3a9b3; --blue: #338ced; --orange: #e76624; } }
+  .bg { fill: var(--bg); } .box { fill: var(--box); stroke: var(--line); } .main { fill: var(--main); stroke: var(--blue); stroke-width: 1.5; }
+  text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; }
+  .t { font-size: 16px; font-weight: 600; fill: var(--ink); } .s { font-size: 12.5px; fill: var(--ink2); } .b { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .flow { stroke: var(--line); stroke-width: 2; fill: none; } .back { stroke: var(--ink2); stroke-width: 1.2; fill: none; } .safe { stroke: var(--ink2); stroke-width: 1.2; stroke-dasharray: 5 5; fill: none; }
+  .ssh { stroke: var(--ink2); stroke-width: 1.2; fill: none; } .poke { stroke: var(--blue); stroke-width: 1.4; stroke-dasharray: 2 4; fill: none; } .hp { fill: var(--blue); } .group { fill: none; stroke: var(--line); }
+  .own { fill: var(--blue); } .fwd { fill: var(--orange); } .ha { fill: var(--line); } .hb { fill: var(--ink2); }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="ha" d="M0 0L10 5L0 10z"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="hb" d="M0 1L9 5L0 9z"/></marker>
+  <marker id="p" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="hp" d="M0 1L9 5L0 9z"/></marker>
+</defs>
+<rect class="bg" width="1040" height="496" rx="14"/>
+<rect class="group" x="18" y="98" width="194" height="248" rx="14"/>
+<path class="safe" d="M90 98V48Q90 40 98 40H942Q950 40 950 48V102" marker-end="url(#b)"/>
+<path class="ssh" d="M890 106V84Q890 76 882 76H148Q140 76 140 84V94" marker-end="url(#b)"/>
+<text class="s" x="520" y="67" style="text-anchor:middle">SSH from the controller goes to the devices directly, not through unifimon</text>
+<text class="s" x="520" y="30" style="text-anchor:middle">if unifimon stops, the redirect is removed and the devices talk to the controller directly</text>
+<rect class="box" x="30" y="110" width="170" height="84" rx="10"/>
+<text class="t" x="115.0" y="158">Access points</text>
+<rect class="box" x="30" y="224" width="170" height="110" rx="10"/>
+<text class="t" x="115.0" y="285">Switches</text>
+<rect class="main" x="430" y="100" width="210" height="240" rx="10"/>
+<text class="t" x="535.0" y="136">unifimon</text>
+<text class="s" x="535.0" y="156">inform proxy  :8081</text>
+<text class="b" x="535" y="192" style="text-anchor:middle">reads</text>
+<text class="s" x="535" y="208" style="text-anchor:middle">every report</text>
+<text class="b" x="535" y="232" style="text-anchor:middle">answers</text>
+<text class="s" x="535" y="248" style="text-anchor:middle">the extra ones itself</text>
+<text class="b" x="535" y="272" style="text-anchor:middle">forwards</text>
+<text class="s" x="535" y="288" style="text-anchor:middle">the rest unchanged</text>
+<rect class="box" x="840" y="106" width="170" height="88" rx="10"/>
+<text class="t" x="925.0" y="147">UniFi controller</text>
+<text class="s" x="925.0" y="167">inform  :8080</text>
+<path class="box" d="M850 256v50c0 9 34 16 75 16s75-7 75-16v-50"/><ellipse class="box" cx="925" cy="256" rx="75" ry="15"/>
+<text class="t" x="925" y="295" style="text-anchor:middle">MongoDB</text>
+<path class="back" d="M925 238V198" marker-end="url(#b)"/><path class="back" d="M925 197V237" marker-end="url(#b)"/>
+<text class="s" x="315" y="122" style="text-anchor:middle">a report every 10 s</text>
+<path class="flow" d="M200 140H427" marker-end="url(#a)"/>
+<circle class="own" cx="226" cy="140" r="5.5"/>
+<circle class="own" cx="252" cy="140" r="5.5"/>
+<circle class="fwd" cx="278" cy="140" r="5.5"/>
+<circle class="own" cx="304" cy="140" r="5.5"/>
+<circle class="own" cx="330" cy="140" r="5.5"/>
+<circle class="own" cx="356" cy="140" r="5.5"/>
+<circle class="fwd" cx="382" cy="140" r="5.5"/>
+<circle class="own" cx="408" cy="140" r="5.5"/>
+<path class="back" d="M430 164H203" marker-end="url(#b)"/>
+<text class="s" x="315" y="181" style="text-anchor:middle">answer: next one in 10 s</text>
+<text class="s" x="315" y="236" style="text-anchor:middle">redirected from :8080 to :8081</text>
+<path class="flow" d="M200 254H427" marker-end="url(#a)"/>
+<circle class="own" cx="226" cy="254" r="5.5"/>
+<circle class="fwd" cx="252" cy="254" r="5.5"/>
+<circle class="own" cx="278" cy="254" r="5.5"/>
+<circle class="own" cx="304" cy="254" r="5.5"/>
+<circle class="own" cx="330" cy="254" r="5.5"/>
+<circle class="fwd" cx="356" cy="254" r="5.5"/>
+<circle class="own" cx="382" cy="254" r="5.5"/>
+<circle class="own" cx="408" cy="254" r="5.5"/>
+<path class="back" d="M430 278H203" marker-end="url(#b)"/>
+<text class="s" x="315" y="295" style="text-anchor:middle">answer: next one in 10 s</text>
+<path class="poke" d="M430 314H203" marker-end="url(#p)"/>
+<text class="s" x="315" y="331" style="text-anchor:middle">poke (UDP): “report now”</text>
+<text class="s" x="740" y="104" style="text-anchor:middle">due every 60–90 s,</text>
+<text class="s" x="740" y="121" style="text-anchor:middle">events, changes</text>
+<path class="flow" d="M640 140H837" marker-end="url(#a)"/>
+<circle class="fwd" cx="666" cy="140" r="5.5"/>
+<circle class="fwd" cx="716.667" cy="140" r="5.5"/>
+<circle class="fwd" cx="767.333" cy="140" r="5.5"/>
+<circle class="fwd" cx="818" cy="140" r="5.5"/>
+<path class="back" d="M840 164H643" marker-end="url(#b)"/>
+<text class="s" x="740" y="181" style="text-anchor:middle">config, commands,</text>
+<text class="s" x="740" y="197" style="text-anchor:middle">firmware</text>
+<path class="back" d="M850 280H643" marker-end="url(#b)"/>
+<text class="s" x="745" y="271" style="text-anchor:middle">device keys, names</text>
+<text class="s" x="745" y="297" style="text-anchor:middle">(read only)</text>
+<rect class="box" x="392" y="404" width="136" height="66" rx="10"/>
+<text class="t" x="460.0" y="434">Web page</text>
+<text class="s" x="460.0" y="454">:8090, live</text>
+<rect class="box" x="542" y="404" width="136" height="66" rx="10"/>
+<text class="t" x="610.0" y="434">Event log</text>
+<text class="s" x="610.0" y="454">TSV, 30 days</text>
+<path class="back" d="M480 340V400" marker-end="url(#b)"/><path class="back" d="M590 340V400" marker-end="url(#b)"/>
+<circle class="own" cx="42" cy="420" r="5.5"/><circle class="fwd" cx="42" cy="448" r="5.5"/>
+<text class="s" x="56" y="424" style="text-anchor:start">answered by unifimon (about 3 of 4)</text>
+<text class="s" x="56" y="452" style="text-anchor:start">also sent to the controller, byte for byte</text>
+</svg>

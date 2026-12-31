@@ -1,0 +1,17 @@
+# /etc/logrotate.d/unifimon
+# Daily files, kept for 30 days; yesterday's stays uncompressed. The date in the name is the day the events belong to.
+# unifimon notices the new file by itself, no signal is needed.
+/var/log/unifimon/events.tsv {
+    daily
+    rotate 30
+    maxage 31
+    dateext
+    dateyesterday
+    dateformat -%Y-%m-%d
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su unifimon unifimon
+    create 0640 unifimon unifimon
+}
