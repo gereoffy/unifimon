@@ -164,6 +164,24 @@ class ProxyTest(ProxyBase):
         await self.post(inform(inform_as_notif=True))
         self.assertIsNone(self.p.devs[MAC].noop)
 
+    async def test_controller_bokese(self):
+        """a megbokott eszkoz elobb egy "stun" jelzest kuld, ra a controller azonnali teljes informot ker: azt meg is kell kapnia"""
+        await self.post(inform())
+        old, self.c.reply = self.c.reply, lambda j, b: (200, encode(dict(NOOP, interval=1), KEY, b))
+        _, b = await self.post(inform(inform_as_notif=True, notif_reason="stun"))
+        self.assertEqual((decode(b, [KEY])[0]["interval"], len(self.c.got)), (1, 2))
+        self.c.reply = old
+        await self.post(inform())
+        self.assertEqual(len(self.c.got), 3)
+        await self.post(inform())
+        self.assertEqual(len(self.c.got), 3)                                    # utana minden a regi: helyi valasz
+
+    async def test_debug_ablak(self):
+        offer = dict(ssh_sdp_offer_id="u1", ssh_sdp_offer="x")
+        for n, kw in ((1, {}), (2, offer), (2, offer), (3, {}), (3, {}), (4, dict(offer, ssh_sdp_offer_id="u2")), (4, dict(offer, ssh_sdp_offer_id="u2"))):
+            await self.post(inform(**kw))                                       # a masodik terminal ajanlata se varjon
+            self.assertEqual(len(self.c.got), n, kw)
+
     async def test_ismeretlen_kulcs_es_404(self):
         self.c.reply = lambda j, b: (404, b"")
         req = inform(key=b"x" * 16)

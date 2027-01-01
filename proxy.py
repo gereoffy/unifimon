@@ -17,7 +17,7 @@ from inform import DEFKEY, MAXBODY, content_length, decode, encode, header
 log = logging.getLogger("proxy")
 IOERR = (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError)
 WATCH = ("cfgversion", "cfgversion_effective", "cfgversion_saved", "version", "ip", "state", "default",
-         "isolated", "locating", "inform_url")
+         "isolated", "locating", "inform_url", "ssh_sdp_offer_id", "ssh_session_table")     # az utolso ketto: Debug ablak
 ASK = ("include_blocks", "fingerprint")      # a noop-ban: ezt kerjuk a kovetkezo informba
 ONCE = {"pathmon"}                            # egyszeri adat az informban: sosem lesz "megszokott" mezo
 RESET_WAIT = 60                               # a link reset egy-egy lepesere ennyit varunk, utana visszakapcsolas
@@ -26,7 +26,7 @@ LOCAL_HEAD = b"HTTP/1.1 200 \r\nContent-Type: application/x-binary\r\nContent-Le
 
 
 def watched(j):
-    """amirol a controllernek azonnal tudnia kell: konfigverzio, allapot, es a radiok tenyleges beallitasa"""
+    """amirol a controllernek azonnal tudnia kell: konfigverzio, allapot, terminal, es a radiok tenyleges beallitasa"""
     radios = {tuple(str(v.get(k)) for k in ("radio_name", "channel", "bw", "tx_power", "up")) for v in j.get("vap_table") or []}
     return [j.get(k) for k in WATCH], radios
 
@@ -262,8 +262,11 @@ class Proxy:
                 self.stat["controller: " + str((o or {}).get("_type", "other"))] += 1
             return raw
         iv = o.get("interval")
-        if notif or not isinstance(iv, int) or iv < 1:
+        if not isinstance(iv, int) or iv < 1:
             return raw                          # az esemenyre adott noop-ban nincs interval
+        if notif:                               # a controller megbokte az eszkozt ("stun"), es iv mp mulva teljes informot ker
+            d.due = min(d.due, now + iv)
+            return raw
         d.keys = d.keys | (frozenset(j) - ONCE)
         d.ask = {f: o[f] for f in ASK if o.get(f)}
         d.noop = {k: [] if k in ASK else v for k, v in o.items()}
