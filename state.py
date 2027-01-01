@@ -61,6 +61,7 @@ class State:
         self.portlog, self.muted = collections.defaultdict(collections.deque), collections.Counter()
         self.restarts = collections.defaultdict(collections.deque)      # eszkoz MAC -> ujraindulasok ideje (24 ora)
         self.gaps = collections.defaultdict(lambda: collections.deque(maxlen=5))    # az utolso teljes informok kozti idok
+        self.resets = {}                            # switch MAC -> folyamatban levo port reset (a proxy.py-e)
         self.known = collections.OrderedDict()      # kliens MAC -> utolso ismert (nev, azonosito, ip), a naplohoz
 
     # ---------- adatbazis ----------
@@ -172,6 +173,10 @@ class State:
     def phone(self, mac, ip, vlans):
         return self.voice is not None and self.voice in vlans and bool(self.hook("is_phone", True, mac, ip))
 
+    def vlans(self, l):
+        """elol a nativ (untagged) VLAN, a telefonoke (tagged) a vegen: igy rendezni is lehet ra"""
+        return sorted({v for v in l if v is not None}, key=lambda v: (v == self.voice, v))
+
     # ---------- kliensek nyilvantartasa ----------
     def drop(self, m):
         c = self.clients.pop(m, None)
@@ -278,7 +283,7 @@ class State:
                               err=(num(p.get("rx_errors"), 0) + num(p.get("tx_errors"), 0)), n=n, nb=nb.get(i),
                               stp=txt(p.get("stp_state")), media=txt(p.get("media")), ldc=num(p.get("link_down_count")), lldp=lldp.get(i),
                               sfp=txt(" ".join(str(p.get(k) or "") for k in ("sfp_vendor", "sfp_part")).strip())
-                              if p.get("sfp_found") else None, _n=(now, tx, rx), _nb=nbm.get(i)))
+                              if p.get("sfp_found") else None, _n=(now, tx, rx), _nb=nbm.get(i), _kn=len(known)))
             if p.get("is_uplink") or nb.get(i) or known or n > MAXMACS:
                 continue            # UniFi eszkoz van mogotte: a kliensei ott latszanak
             for x in sorted(macs, key=lambda x: not x.get("ip")):       # telefon tobb VLAN-ban is latszik: az IP-s az elso
@@ -286,12 +291,13 @@ class State:
                 if m:
                     wired.setdefault(m, (i, n, x, []))[3].append(num(x.get("vlan")))
         for m, (i, n, x, vlans) in wired.items():
+            vlans = self.vlans(vlans)
             c = self.clients.get(m)
             if c and (not c["w"] or (c["ap"] != mac and c["_n1"] <= n)):
                 continue            # wifis kliens, vagy egy kozelebbi switch porton mar latszik
             ip = txt(x.get("ip")) or ips.get(m)
             self.put(dict(m=m, ap=mac, w=1, s=None, b=None, ch=None, ip=ip, hn=txt(x.get("hostname")), id=None,
-                          sig=None, tx=None, rx=None, dn=None, ul=None, up=num(x.get("uptime")), vl=num(x.get("vlan")), vls=vlans,
+                          sig=None, tx=None, rx=None, dn=None, ul=None, up=num(x.get("uptime")), vl=vlans[0] if vlans else None, vls=vlans,
                           ph=self.phone(m, ip, vlans), pn=names.get(str(i)), sat=None, g=None, port=i, _a=now, _n=None, _n1=n))
             seen.add(m)
         for m in self.of[mac] - seen:
@@ -327,6 +333,19 @@ class State:
         self.log(dict(t=now, ap=mac, apn=d["name"], type=typ, m=mac, hn="%s/%s" % (d["name"], o["i"]), id=None, s=None, b=None, rssi=None,
                       ip=(self.devs.get(nbm or o["_nb"]) or {}).get("ip") or None, why=why, port=o["i"]))
 
+    def can_reset(self, p):
+        """a port milyen resetje kerheto; uplinken es masik switch (vagy tobb UniFi eszkoz) fele semmi: egy egesz ag esne ki"""
+        if p["upl"] or p["_kn"] > 1 or (self.devs.get(p["_nb"]) or {}).get("type") not in (None, "", "uap"):
+            return []
+        return ["link"] * p["up"] + ["poe"] * (p["poe"] is not None)
+
+    def reset_event(self, mac, i, kind, why):
+        d = self.devs.get(mac) or self.blank(mac)
+        p = next((p for p in d["ports"] if p["i"] == i), {})
+        self.dirty.add(mac)
+        self.log(dict(t=time.time(), ap=mac, apn=d["name"], type="port_reset", m=mac, hn="%s/%s" % (d["name"], i), id=None, ip=None, s=None, b=None,
+                      rssi=None, why=" – ".join(x for x in (kind + " reset " + why, p.get("name"), p.get("nb")) if x), port=i))
+
     def port_devices(self, now, mac, d, i, nb, nbm, macs, ips):
         """linkvaltozas utan 3 percig: mi jelent meg a porton (egy sor eszkozonkent, meg egy, ha az IP-je is kiderul)"""
         t, seen = self.fresh[mac, i]
@@ -359,7 +378,7 @@ class State:
                 if m and (m not in seen or (ip and not seen[m])):
                     v = self.oui.get(m)
                     out(m, ip, ", ".join(x for x in (("now has an IP: " if m in seen else "appeared: ") + m + (" (%s)" % v if v else ""),
-                                                     self.local_name(ip), ip, "VLAN " + ", ".join(map(str, sorted(set(vlans), key=str)))) if x))
+                                                     self.local_name(ip), ip, "VLAN " + ", ".join(map(str, self.vlans(vlans)))) if x))
                     seen[m] = bool(ip)
 
     # ---------- esemenyek ----------
@@ -410,7 +429,9 @@ class State:
         d["rs"], d["rsl"] = len(r), r[-1] if r else None
         d["ssid"] = {s: essid[s] for s in d["ssid"]}
         d["radios"] = [dict(r, n=radio[r["name"]]) for r in d["radios"]]
-        d["ports"] = [self.pub(p) for p in d["ports"]]
+        d["ports"] = [dict(self.pub(p), rst=self.can_reset(p)) for p in d["ports"]]
+        r = self.resets.get(mac)
+        d["rst"] = [r.port, r.kind] if r else None
         return dict(d=d, c=[self.pub(c) for c in cl])
 
     def recent(self):

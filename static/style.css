@@ -11,7 +11,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.4 syste
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 12px 10px; }
 #find label { margin-left: 8px; white-space: nowrap; cursor: pointer; } #find input { vertical-align: middle; }
 #count { color: var(--ink2); white-space: nowrap; }
-input, select, #go { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+input, select, #go, .rst, .btns button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 #qbox { position: relative; display: flex; flex: 1 1 200px; max-width: 420px; }
 #q { flex: 1; min-width: 0; padding-right: 30px; } #q::-webkit-search-cancel-button { display: none; }
 #qx { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 28px; padding: 0; border: 0; background: none; color: inherit; font-size: 18px; line-height: 1; opacity: .6; cursor: pointer; }
@@ -67,6 +67,11 @@ th.r, td.r { text-align: right; }
 .legend .port { display: inline-block; min-width: 20px; margin-right: 4px; padding: 0 4px; }
 #tip { position: fixed; z-index: 10; pointer-events: none; width: max-content; max-width: min(620px, 90vw); background: var(--surface); border: 1px solid var(--ink2); border-radius: 6px; padding: 8px 10px; box-shadow: 0 4px 16px #0006; }
 #tip dl { margin: 4px 0 0; grid-template-columns: max-content minmax(0, auto); }
+.rst { padding: 0 6px; margin-right: 4px; font-size: 12px; } .rst:enabled, .btns button { cursor: pointer; } .rst:enabled:hover { border-color: var(--accent); } .rst:disabled { opacity: .5; }
+#detail.wide td:last-child { max-width: none; }
+#ask { width: min(480px, 92vw); background: var(--surface); color: var(--ink); border: 1px solid var(--ink2); border-radius: 8px; padding: 16px; } #ask::backdrop { background: #0006; }
+#ask h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } .btns .go { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 a { color: var(--accent); cursor: pointer; text-decoration: none; }
 footer { color: var(--ink2); padding: 6px 12px; font-size: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; }
 .more { padding: 8px; text-align: center; color: var(--ink2); }

@@ -6,6 +6,9 @@ Elv: ami bizonytalan, az valtozatlanul megy tovabb. A proxy csak ket dolgot tesz
 Esemeny, konfiguracio, parancs, adoptalas, firmware letoltes, ismeretlen forgalom: mind atmegy.
 A controller adatkereseit (kliens ujjlenyomat, extra blokkok) a proxy visszatartja, es csak az esedekes
 inform elotti utolso valaszban adja at az eszkoznek: igy a kert adat pont a tovabbitott informban erkezik.
+
+Kivetel a feluletrol kert PoE es link reset (Proxy.work): ezt a proxy adja a switchnek, a controller nem tud rola.
+A controller konfigja nem valtozik, a kovetkezo provision mindent a helyere tesz.
 """
 import asyncio, collections, logging, re, time
 
@@ -17,6 +20,8 @@ WATCH = ("cfgversion", "cfgversion_effective", "cfgversion_saved", "version", "i
          "isolated", "locating", "inform_url")
 ASK = ("include_blocks", "fingerprint")      # a noop-ban: ezt kerjuk a kovetkezo informba
 ONCE = {"pathmon"}                            # egyszeri adat az informban: sosem lesz "megszokott" mezo
+RESET_WAIT = 60                               # a link reset egy-egy lepesere ennyit varunk, utana visszakapcsolas
+RESET_START = 90                              # eddig kell elindulnia; a regi switchek csak 30 mp-enkent jelentkeznek
 LOCAL_HEAD = b"HTTP/1.1 200 \r\nContent-Type: application/x-binary\r\nContent-Length: %d\r\n\r\n"
 
 
@@ -24,6 +29,32 @@ def watched(j):
     """amirol a controllernek azonnal tudnia kell: konfigverzio, allapot, es a radiok tenyleges beallitasa"""
     radios = {tuple(str(v.get(k)) for k in ("radio_name", "channel", "bw", "tx_power", "up")) for v in j.get("vap_table") or []}
     return [j.get(k) for k in WATCH], radios
+
+
+def resize(head, n):
+    return re.sub(rb"(?i)(\r\ncontent-length:\s*)\d+", lambda m: m.group(1) + b"%d" % n, head)
+
+
+def port_off(cfg, n):
+    """a switch konfigja ugy, hogy az n. port le van tiltva; None, ha nincs benne ilyen port"""
+    pre = "switch.port.%d." % n
+    ls = [l for l in cfg.split("\n") if not l.startswith(pre + "status=")]
+    i = next((i for i, l in enumerate(ls) if l.startswith(pre)), None)
+    if i is None:
+        return None
+    ls.insert(i + 1, pre + "status=disabled")
+    return "\n".join(ls)
+
+
+class Reset:
+    """egy switchport folyamatban levo PoE vagy link resetje; switchenkent egyszerre egy.
+    A link reset lepesei: start -> (letiltva) off -> (eredeti konfig visszaadva) on -> kesz; ha az unifimon kozben
+    leallt, akkor resume -> on -> kesz"""
+    __slots__ = ("port", "kind", "who", "step", "t", "toff", "busy", "missed")
+
+    def __init__(self, port, kind, who=None, step="start"):
+        self.port, self.kind, self.who, self.step = port, kind, who, step
+        self.t, self.toff, self.busy, self.missed = time.time(), None, False, False
 
 
 class Dev:
@@ -39,10 +70,12 @@ class Dev:
 
 
 class Proxy:
-    def __init__(self, upstream, interval, keys_of, on_inform, on_unknown=lambda mac: None):
-        """keys_of(mac) -> kulcsok; on_inform(ip, mac, json, varhato intervallum)"""
+    def __init__(self, upstream, interval, keys_of, on_inform, on_unknown=lambda mac: None,
+                 on_reset=lambda mac, r, why, end: None):
+        """keys_of(mac) -> kulcsok; on_inform(ip, mac, json, varhato intervallum); on_reset(mac, Reset, mi tortent, vege-e)"""
         self.up, self.interval = upstream, interval
         self.keys_of, self.on_inform, self.on_unknown = keys_of, on_inform, on_unknown
+        self.on_reset, self.resets = on_reset, {}       # switch MAC -> Reset
         self.devs = collections.defaultdict(lambda: Dev(interval))
         self.stat = collections.Counter()
         self.fields = collections.Counter()     # melyik uj mezo miatt kellett tovabbitani
@@ -170,9 +203,12 @@ class Proxy:
         if not notif:
             d.step = min(90, max(self.interval, now - d.last)) if d.last else self.interval
             d.last = now
-        why = self.why_forward(d, j, key, now)
-        out = None
-        if why is None:
+        why, out = self.why_forward(d, j, key, now), None
+        if mac in self.resets and why not in ("not adopted", "event"):
+            out = await self.work(self.resets[mac], d, mac, j, key, head, body, now)
+        if out is not None:
+            self.stat["port reset"] += 1
+        elif why is None:
             out = self.local(d, key, body)
         else:
             self.stat["forwarded: " + why] += 1
@@ -236,4 +272,70 @@ class Proxy:
         if iv <= self.interval:
             return raw
         nb = encode(self.reply(d), k, b)
-        return re.sub(rb"(?i)(\r\ncontent-length:\s*)\d+", lambda m: m.group(1) + b"%d" % len(nb), h) + nb
+        return resize(h, len(nb)) + nb
+
+    # ---------- PoE es link reset ----------
+    async def work(self, r, d, mac, j, key, head, body, now):
+        """a reset kovetkezo lepese -> valasz a switchnek; None: nincs teendo, az inform a szokasos uton megy"""
+        p = next((p for p in j.get("port_table") or [] if p.get("port_idx") == r.port), None)
+        if p is None or r.busy:
+            return None
+        if r.step == "start" and p.get("is_uplink"):
+            return self.end_reset(mac, "failed: this is the uplink")
+        if r.kind == "poe":
+            o = dict(_type="cmd", cmd="power-cycle", port=r.port, server_time_in_utc=str(int(now * 1000)))
+            self.end_reset(mac, "sent")
+            b = encode(o, key, body)
+            return LOCAL_HEAD % len(b) + b
+        enabled = p.get("enable", p.get("up")) is not False
+        if r.step == "off":
+            if enabled and now - r.t < RESET_WAIT:
+                return None
+            r.missed = enabled
+        elif r.step == "on":
+            if enabled:
+                return self.end_reset(mac, "failed: the switch did not turn the port off" if r.missed else
+                                      "done, port enabled again" + (" after %d s" % (now - r.toff) if r.toff else ""))
+            if now - r.t < RESET_WAIT:
+                return None
+            log.warning("%s: port %d is still off, sending the configuration again", mac, r.port)
+        r.busy = True
+        try:
+            return await self.config(r, d, mac, j, key, head, body, now)
+        except IOERR + (ValueError, KeyError) as e:         # a kovetkezo informnal ujra; az uzenetben nem lehet titok
+            log.warning("%s: port reset, no configuration from the controller: %s", mac, type(e).__name__)
+            return None
+        finally:
+            r.busy = False
+
+    async def config(self, r, d, mac, j, key, head, body, now):
+        """A controller elkuldi a teljes konfigot, ha az inform szerint mas fut a switchen. A switch ezt kapja meg: elobb a
+        letiltott porttal, masodszor valtozatlanul. A konfigban jelszavak is vannak: sem naploba, sem fajlba nem kerulhet."""
+        req = encode({**j, "cfgversion": "0" * 16}, key, body)
+        h, b = await self.forward(resize(head, len(req)), req)
+        o, k = decode(b, [key])
+        if not isinstance(o, dict) or o.get("_type") != "setparam" or not isinstance(o.get("system_cfg"), str):
+            return self.answer(d, j, key, False, h, b, now)     # mas varakozott a sorban: az is menjen at, aztan ujra
+        d.noop = None
+        if r.step == "start":
+            cfg = port_off(o["system_cfg"], r.port)
+            if cfg is None:
+                self.end_reset(mac, "failed: the configuration has no such port")
+                return h + b
+            b = encode({**o, "system_cfg": cfg}, k, b)
+            h = resize(h, len(b))
+            r.step, r.toff = "off", now
+            self.on_reset(mac, r, "started, port disabled", False)
+        else:
+            r.step = "on"
+        r.t = now
+        return h + b
+
+    def end_reset(self, mac, why):
+        self.on_reset(mac, self.resets.pop(mac), why, True)
+
+    def expire_resets(self, now):
+        """ami el sem indult (nem jelentkezik a switch, nem valaszol a controller); a mar letiltott portot nem adjuk fel"""
+        for mac, r in list(self.resets.items()):
+            if r.step == "start" and now - r.t > RESET_START and not r.busy:
+                self.end_reset(mac, "failed: no answer for %d s" % RESET_START)

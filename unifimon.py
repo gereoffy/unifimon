@@ -16,7 +16,7 @@ import tornado.websocket
 
 from evlog import EventLog
 from inform import DEFKEY, load_db
-from proxy import Proxy
+from proxy import Proxy, Reset
 from state import State
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,7 +46,9 @@ class Monitor:
         self.state.oui.path = a.oui
         self.evlog = EventLog(a.event_log, a.tz) if a.event_log else None
         host, port = a.upstream.rsplit(":", 1)
-        self.proxy = Proxy((host, int(port)), a.interval, self.keys, self.state.on_inform, self.want_reload)
+        self.proxy = Proxy((host, int(port)), a.interval, self.keys, self.state.on_inform, self.want_reload, self.on_reset)
+        self.state.resets = self.proxy.resets
+        self.pending = os.path.join(os.path.dirname(a.event_log), "port-reset.json") if a.event_log else None
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.setblocking(False)
         self.sockets, self.tload, self.loading, self.start = set(), 0, None, time.time()
@@ -76,6 +78,60 @@ class Monitor:
         k = (self.state.db.get(mac) or {}).get("key")
         return [k, DEFKEY] if k else [DEFKEY]
 
+    # ---------- PoE es link reset ----------
+    def save_resets(self):
+        """a link resetek kozben letiltott portok fajlban is: ha az unifimon leall, indulaskor visszakapcsolja oket"""
+        if not self.pending:
+            return
+        o = {mac: r.port for mac, r in self.proxy.resets.items() if r.kind == "link"}
+        if o:
+            with open(self.pending + ".tmp", "w") as f:
+                json.dump(o, f)
+            os.replace(self.pending + ".tmp", self.pending)
+        elif os.path.exists(self.pending):
+            os.remove(self.pending)
+
+    def resume_resets(self):
+        try:
+            with open(self.pending) as f:
+                o = {str(mac): int(port) for mac, port in json.load(f).items()}
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            return log.error("%s: %s", self.pending, e)
+        for mac, port in o.items():
+            log.warning("port reset interrupted, turning it on again: %s/%d", self.state.name(mac), port)
+            self.proxy.resets[mac] = Reset(port, "link", step="resume")
+
+    def reset(self, mac, port, kind, who):
+        """-> hibauzenet, vagy None, ha elindult; a switch a kovetkezo jelentkezesekor kapja meg (Proxy.work)"""
+        d = self.state.devs.get(mac) or {}
+        p = next((p for p in d.get("ports") or [] if p["i"] == port), None)
+        if not p or kind not in self.state.can_reset(p):
+            return "This port cannot be reset now."
+        if mac in self.proxy.resets:
+            return "Another reset is still running on this switch."
+        self.proxy.resets[mac] = Reset(p["i"], kind, who)
+        try:
+            self.save_resets()
+        except OSError as e:
+            del self.proxy.resets[mac]
+            log.error("%s: %s", self.pending, e)
+            return "The server cannot write its state file."
+        log.info("%s reset: %s/%d, requested from %s", kind, d["name"], p["i"], who)
+        self.state.dirty.add(mac)
+        return None
+
+    def on_reset(self, mac, r, why, end):
+        if r.who and why.startswith(("sent", "started")):
+            why += ", requested from " + r.who
+        self.state.reset_event(mac, r.port, "PoE" if r.kind == "poe" else r.kind, why)
+        if end:
+            try:
+                self.save_resets()
+            except OSError as e:
+                log.error("%s: %s", self.pending, e)
+
     # ---------- bongeszok ----------
     def status(self):
         return dict(now=time.time(), start=self.start, proxy=dict(self.proxy.stat, interval=self.a.interval),
@@ -84,7 +140,7 @@ class Monitor:
 
     def poke(self):
         """azonnali jelentkezes kerese a switchektol (State.to_poke); -> van-e a bongeszoben nyitott switch"""
-        watched = {s.watch for s in self.sockets if s.watch}
+        watched = {s.watch for s in self.sockets if s.watch} | set(self.proxy.resets)
         for mac, age in self.state.to_poke(time.time(), watched):
             if age is not None:
                 log.info("poke before it gets late: %s, last report %d s ago", self.state.name(mac), age)
@@ -101,6 +157,7 @@ class Monitor:
             if not self.poke():
                 await asyncio.sleep(0.5)
             notify("WATCHDOG=1")
+            self.proxy.expire_resets(time.time())
             if time.time() - self.tload > 900:      # atnevezes, uj SSID, portnev a controllerben
                 self.want_reload()
             n += 1
@@ -186,12 +243,17 @@ class Socket(Auth, tornado.websocket.WebSocketHandler):
             self.on_close()
 
     async def on_message(self, m):
-        """{"watch": switch MAC vagy null}: nyitott panel; {"find": szoveg, "days": napok}: kereses a naploban, egyszerre egy"""
+        """{"watch": switch MAC vagy null}: nyitott panel; {"reset": [switch MAC, port, "link" vagy "poe"]};
+        {"find": szoveg, "days": napok}: kereses a naploban, egyszerre egy"""
         try:
             o = json.loads(m)
             if "watch" in o:
                 self.watch = o["watch"] if o["watch"] in self.mon.state.devs else None
                 return
+            if "reset" in o:
+                mac, port, kind = o["reset"]
+                err = self.mon.reset(mac, port, kind, self.request.remote_ip)
+                return self.push(json.dumps(dict(note=err, now=time.time()))) if err else None
             q, days = str(o["find"])[:200], min(31, max(1, int(o.get("days", 1))))
         except (ValueError, KeyError, TypeError):
             return
@@ -235,6 +297,7 @@ async def main(a, local=None):
                 mon.state.restarts[mac].append(t)
         except OSError as e:
             log.warning("reading the event log: %s", e)
+        mon.resume_resets()
     arg = dict(mon=mon, auth=auth)
     app = tornado.web.Application([(r"/(app\.js|style\.css|)", Page, arg), (r"/api/(state|status)", Api, arg), (r"/ws", Socket, arg)],
                                   compress_response=True, websocket_ping_interval=30)
@@ -261,7 +324,7 @@ if __name__ == "__main__":
     oui = os.path.join(HERE, "macvendor.txt")
     p.add_argument("--oui", metavar="FILE", default=oui if os.path.exists(oui) else None,
                    help="MAC vendor list (macvendor.txt); changes are picked up within 15 minutes")
-    p.add_argument("--event-log", metavar="FILE", help="event log, tab-separated; for rotation see unifimon.logrotate")
+    p.add_argument("--event-log", metavar="FILE", help="event log, tab-separated; for rotation see unifimon.logrotate. The state of a port reset is kept next to it")
     p.add_argument("--tz", default="Europe/Budapest", help="time zone of the event log (Europe/Budapest)")
     p.add_argument("-v", "--verbose", action="store_true")
     local = load_local()

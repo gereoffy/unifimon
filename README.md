@@ -26,6 +26,7 @@ The code comments are in Hungarian.
   CPU, memory, uptime, restarts in the last 24 hours, and the switch port each AP hangs on.
 - **Switch ports:** link, speed, PoE, traffic, errors, and what is connected. While a switch panel is open
   the switch is asked for a fresh report about every 3 seconds, which is handy when plugging cables.
+- **Port reset:** two buttons in the switch panel, see [below](#port-reset).
 - **Clients:** Wi-Fi and wired, with 802.1X identity, signal, rates, VLAN, IP and MAC vendor.
 - **Events:** joins, failures, roaming, port link changes, device restarts. They are also written to a
   tab-separated log file that can be searched from the page or with `zgrep`.
@@ -46,10 +47,31 @@ The rule is: *when in doubt, forward it unchanged.* The proxy does only two thin
 
 Events, configuration, commands, adoption, firmware downloads, state changes and anything it cannot decode
 go to the controller byte for byte, so the controller's load does not grow with the faster reporting.
+The one exception is the [port reset](#port-reset), which is sent only when somebody presses the button.
 Device keys are read from the controller's MongoDB at runtime and kept in memory only.
 
 The redirect rule is tied to the service. If unifimon stops, crashes or hangs, systemd removes the rule and the
 devices talk to the controller directly again.
+
+## Port reset
+
+unifimon is a monitor, and it does not change the configuration. Two short, temporary actions are still available for
+each switch port, after a confirmation:
+
+- **PoE reset** cuts the power of the port for a few seconds, which restarts the connected device.
+- **Link reset** turns the port off and on again. The link is down for about 15–45 seconds. It is useful for making a
+  printer ask for a new DHCP address after its port was moved to another VLAN. A device with a static address does
+  not do this, of course.
+
+The proxy sends them to the switch in the answer to its next report; the controller does not know about them, and its
+settings stay as they are. There is no command for a link reset, so the proxy asks the controller for the current
+configuration of the switch, sends it with that one port disabled, and then sends the original. If unifimon stops in
+between, it turns the port on again when it starts. For this it needs the event log (`--event-log`), because it
+keeps a small state file next to it.
+
+There are no buttons on uplinks and on ports that lead to another UniFi switch. Every reset is written to the event log with
+the address it was requested from. Anyone who can open the page can press the buttons. Tested on USW-Pro-48-PoE
+with firmware 7.6.11.
 
 ## Requirements
 
@@ -101,6 +123,7 @@ Everything specific to your site goes into `local.py`, which git ignores. See
 ## Security
 
 The page shows personal data: user identities, device names, MAC addresses and where people are connected.
+Whoever can open it can also [reset switch ports](#port-reset).
 
 - By default it listens on `127.0.0.1` only. For any other address you must set `AUTH_FILE`
   (one line, `user:password`), or state explicitly with `NO_AUTH = True` that the network is closed.
@@ -114,7 +137,7 @@ The page shows personal data: user identities, device names, MAC addresses and w
 | File | Purpose |
 |---|---|
 | `unifimon.py` | main program: web server, database reload, push to browsers |
-| `proxy.py` | the inform proxy and its forwarding rules |
+| `proxy.py` | the inform proxy, its forwarding rules, and the port reset |
 | `inform.py` | inform packet format, encryption, reading keys from the database |
 | `state.py` | current state of devices, ports, clients and events |
 | `evlog.py` | event log and search |

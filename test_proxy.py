@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """A proxy es az allapotkezeles tesztje al-controllerrel es al-AP-val, halozat nelkul (localhost).
 Futtatas: python3 -m unittest -v test_proxy"""
-import asyncio, gzip, importlib.util, json, os, struct, tempfile, time, unittest
+import argparse, asyncio, gzip, importlib.util, json, os, struct, tempfile, time, unittest
 from unittest import mock
 
 from evlog import COLS, EventLog, norm
 from inform import DEFKEY, content_length, decode, encode, unsnappy
 from oui import Oui
-from proxy import Proxy
+from proxy import RESET_START, RESET_WAIT, Proxy, Reset, port_off
 from state import State
+from unifimon import Monitor
 
 _spec = importlib.util.spec_from_file_location("local_example", os.path.join(os.path.dirname(os.path.abspath(__file__)), "local.example.py"))
 EXAMPLE = importlib.util.module_from_spec(_spec)
@@ -52,7 +53,7 @@ class Controller:
         w.close()
 
 
-class ProxyTest(unittest.IsolatedAsyncioTestCase):
+class ProxyBase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.c, self.seen, self.unknown = Controller(), [], []
         up = await self.c.start()
@@ -82,6 +83,8 @@ class ProxyTest(unittest.IsolatedAsyncioTestCase):
     async def post(self, body):
         return await self.raw(b"POST /inform HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
 
+
+class ProxyTest(ProxyBase):
     async def test_interval_atiras_es_helyi_valasz(self):
         req = inform()
         h, b = await self.post(req)
@@ -199,6 +202,102 @@ class ProxyTest(unittest.IsolatedAsyncioTestCase):
             w.write(b"POST /inform HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(b) + b)
             self.assertIsNotNone((await self.answer(r))[0])
         w.close()
+
+
+CFG = "\n".join(["unifi.key=titok", *("switch.port.%d.%s" % (n, x) for n in (1, 7, 17) for x in ("name=P%d" % n, "pvid=5")), "vege=á", ""])
+OFF = CFG.replace("switch.port.7.name=P7\n", "switch.port.7.name=P7\nswitch.port.7.status=disabled\n")
+
+
+class ResetTest(ProxyBase):
+    """PoE es link reset: a switch a proxytol kapja, a controller csak annyit lat, hogy egyszer mas konfigverziot jelentett"""
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.ev = []
+        self.p.on_reset = lambda mac, r, why, end: self.ev.append((mac, r.port, r.kind, why, end))
+        self.c.reply = lambda j, b: (200, encode(NOOP if j["cfgversion"] == "c1" else dict(_type="setparam", cfgversion="c1", system_cfg=CFG), KEY, b))
+
+    async def sw(self, port=7, **kw):
+        """a switch jelentkezik -> mit kapott valaszul"""
+        h, b = await self.post(inform(port_table=[dict(dict(port_idx=port, enable=True, up=True), **kw)]))
+        return decode(b, [KEY])[0] if h else None
+
+    def start(self, kind, **kw):
+        self.p.resets[MAC] = Reset(7, kind, "x", **kw)
+
+    def sent(self):
+        return [decode(b, [KEY])[0]["cfgversion"] for _, b in self.c.got]
+
+    async def test_link_reset(self):
+        await self.sw()
+        self.start("link")
+        o = await self.sw()
+        self.assertEqual((o["_type"], o["cfgversion"], o["system_cfg"]), ("setparam", "c1", OFF))
+        self.assertEqual((await self.sw())["_type"], "noop")                    # meg nem hajtotta vegre: varunk
+        self.assertEqual((await self.sw(enable=False, up=False))["system_cfg"], CFG)
+        self.assertEqual((await self.sw(enable=False, up=False))["_type"], "noop")
+        self.assertIn(MAC, self.p.resets)
+        self.assertEqual((await self.sw(up=False))["_type"], "noop")            # engedelyezve van, a linkre nem varunk
+        self.assertEqual(self.p.resets, {})
+        self.assertEqual(self.ev, [(MAC, 7, "link", "started, port disabled", False), (MAC, 7, "link", "done, port enabled again after 0 s", True)])
+        self.assertEqual(self.sent(), ["c1", "0" * 16, "c1", "0" * 16, "c1"])   # a kertek, es utanuk egy-egy rendes inform
+        self.assertEqual(self.seen[-1][2]["cfgversion"], "c1")
+
+    async def test_poe_reset(self):
+        await self.sw()
+        self.start("poe")
+        await self.post(inform(inform_as_notif=True))                           # esemenyre nem ezt valaszoljuk
+        self.assertIn(MAC, self.p.resets)
+        o = await self.sw()
+        self.assertEqual((o["_type"], o["cmd"], o["port"]), ("cmd", "power-cycle", 7))
+        self.assertEqual((self.ev, self.p.resets, (await self.sw())["_type"]), ([(MAC, 7, "poe", "sent", True)], {}, "noop"))
+
+    async def test_nem_kapcsol_le(self):
+        self.start("link")
+        await self.sw()
+        self.p.resets[MAC].t -= RESET_WAIT
+        self.assertEqual((await self.sw())["system_cfg"], CFG)                  # akkor is visszaadjuk az eredetit
+        await self.sw()
+        self.assertEqual((self.ev[-1][3:], self.p.resets), (("failed: the switch did not turn the port off", True), {}))
+
+    async def test_visszakapcsolas_amig_nem_sikerul(self):
+        self.start("link", step="resume")                                       # ujrainditas utan: egybol az eredeti konfig
+        self.c.srv.close()
+        await self.c.srv.wait_closed()
+        with self.assertLogs("proxy", "WARNING"):
+            self.assertIsNone(await self.sw(enable=False, up=False))            # a controller epp nem megy
+        self.c.srv = await asyncio.start_server(self.c.client, *self.p.up)
+        self.assertEqual((await self.sw(enable=False, up=False))["system_cfg"], CFG)
+        self.p.resets[MAC].t -= RESET_WAIT
+        with self.assertLogs("proxy", "WARNING"):
+            self.assertEqual((await self.sw(enable=False, up=False))["system_cfg"], CFG)
+        self.p.expire_resets(time.time() + 9999)                                # letiltott portot nem adunk fel
+        self.assertIn(MAC, self.p.resets)
+        await self.sw()
+        self.assertEqual(self.ev, [(MAC, 7, "link", "done, port enabled again", True)])
+
+    async def test_mas_parancs_varakozik(self):
+        cmd = dict(_type="cmd", cmd="locate")
+        q = [cmd]
+        old, self.c.reply = self.c.reply, lambda j, b: (200, encode(q.pop(), KEY, b)) if q else old(j, b)
+        self.start("link")
+        self.assertEqual(await self.sw(), cmd)                                  # a controller parancsa nem veszhet el
+        self.assertEqual((await self.sw())["system_cfg"], OFF)
+
+    async def test_nem_indul(self):
+        self.start("link")
+        self.assertEqual((await self.sw(is_uplink=True))["_type"], "noop")
+        self.start("link")
+        self.p.resets[MAC].port = 9
+        self.assertEqual((await self.sw(port=9))["system_cfg"], CFG)            # nincs ilyen a konfigban
+        self.start("poe")
+        self.p.expire_resets(time.time() + RESET_START - 5)
+        self.assertEqual(len(self.ev), 2)
+        self.p.expire_resets(time.time() + RESET_START + 5)
+        self.assertEqual([e[3] for e in self.ev], ["failed: this is the uplink", "failed: the configuration has no such port", "failed: no answer for 90 s"])
+
+    def test_port_off(self):
+        self.assertEqual(port_off(OFF.replace("disabled", "enabled"), 7), OFF)
+        self.assertIsNone(port_off(CFG, 2))
 
 
 class CodecTest(unittest.TestCase):
@@ -368,7 +467,7 @@ class StateTest(unittest.TestCase):
             inf(300, True, 2, (tel, 100, "10.20.7.9"), ("aa:00:00:00:00:03", 37, None))     # 3 perc utan mar nem
             self.assertEqual([(e["m"], e["why"]) for e in self.s.events if e["type"] == "port_dev"], [
                 (tel, "appeared: %s (Grandstream), VLAN 37" % tel),
-                (tel, "now has an IP: %s (Grandstream), phone 7009, 10.20.7.9, VLAN 100, 37" % tel)])
+                (tel, "now has an IP: %s (Grandstream), phone 7009, 10.20.7.9, VLAN 37, 100" % tel)])
             inf(400, True, 3, *(("aa:00:00:00:01:%02x" % k, 5, None) for k in range(9)))
             self.assertEqual(self.s.events[-1]["why"], "9 devices appeared")
             inf(500, False, 4)
@@ -452,8 +551,49 @@ class StateTest(unittest.TestCase):
                         dict(port_idx=8, up=True, mac_table=[dict(mac="wifis", vlan=5)]),
                         dict(port_idx=9, up=True, mac_table=[dict(mac=MAC, vlan=1), dict(mac=AP2, vlan=1), dict(mac="tavoli", vlan=5)])]))
         c = {m: (x["port"], x["ph"], x["vls"], x["ip"], x["pn"], x["nm"]) for m, x in self.s.clients.items()}
-        self.assertEqual(c, {"p1": (6, True, [100, 37], "10.20.7.1", "vp12 iroda", "phone 7001"), "pc1": (6, False, [37], None, "vp12 iroda", None),
+        self.assertEqual(c, {"p1": (6, True, [37, 100], "10.20.7.1", "vp12 iroda", "phone 7001"), "pc1": (6, False, [37], None, "vp12 iroda", None),
                              "de:ll": (7, False, [5], None, None, None)})
+        self.assertEqual((self.s.clients["p1"]["vl"], self.s.vlans([100, 120, None, 37, 120]), self.s.vlans([])), (37, [37, 120, 100], []))
+
+    def test_melyik_port_resetelheto(self):
+        self.s.set_db({}, dict(self.s.db, s2=dict(name="SW2", type="usw", site="S", model="M", ip="", ports={}, key=KEY)))
+        t = lambda i, *m, **k: dict(k, port_idx=i, up=k.get("up", True), mac_table=[dict(mac=x, vlan=1) for x in m])
+        self.s.on_inform("", "sw", dict(port_table=[
+            t(1, "p1"), t(2, "p2", poe_good=True, poe_power="2.5"), t(3, up=False, poe_good=True, poe_power="1"), t(4, up=False), t(5, MAC, poe_good=True, poe_power="9"),
+            t(6, "s2"), t(7, MAC, AP2), t(8, "x", is_uplink=True)]))
+        self.assertEqual([p["rst"] for p in self.s.device("sw")["d"]["ports"]], [["link"], ["link", "poe"], ["poe"], [], ["link", "poe"], [], [], []])
+
+    def test_reset_kerese_es_potlasa(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = argparse.Namespace(voice_vlan=None, oui=None, event_log=os.path.join(d, "events.tsv"), tz="Europe/Budapest", upstream="127.0.0.1:1", interval=10)
+
+            def mon():
+                m = Monitor(a)
+                self.addCleanup(m.udp.close)
+                m.state.set_db({}, self.s.db)
+                m.state.on_inform("", "sw", dict(port_table=[dict(port_idx=i, up=True, is_uplink=i == 2, poe_good=True, poe_power="3") for i in (1, 2)]))
+                m.resume_resets()
+                return m
+            m, f = mon(), os.path.join(d, "port-reset.json")
+            bad = [m.reset(*x, "x") for x in (("sw", 2, "link"), ("sw", 3, "link"), ("nincs", 1, "link"), (MAC, 1, "link"), ("sw", 1, "mas"), ("sw", "1", "poe"))]
+            self.assertEqual((set(bad), m.proxy.resets, os.listdir(d)), ({"This port cannot be reset now."}, {}, []))
+            self.assertIsNone(m.reset("sw", 1, "link", "10.0.0.5"))
+            self.assertEqual(m.reset("sw", 1, "poe", "x"), "Another reset is still running on this switch.")
+            self.assertEqual(m.state.device("sw")["d"]["rst"], [1, "link"])
+            with self.assertLogs("unifimon", "WARNING"):
+                m = mon()                                       # kozben leallt: indulaskor potolja
+            r = m.proxy.resets["sw"]
+            self.assertEqual((r.port, r.kind, r.step, os.listdir(d)), (1, "link", "resume", ["port-reset.json"]))
+            m.proxy.end_reset("sw", "done, port enabled again")
+            self.assertEqual((os.listdir(d), m.state.device("sw")["d"]["rst"]), ([], None))
+            self.assertIsNone(m.reset("sw", 1, "poe", "10.0.0.5"))
+            m.proxy.end_reset("sw", "sent")
+            self.assertEqual([(e["type"], e["hn"], e["port"], e["why"]) for e in m.state.events], [
+                ("port_reset", "SW/1", 1, "link reset done, port enabled again"), ("port_reset", "SW/1", 1, "PoE reset sent, requested from 10.0.0.5")])
+            with open(f, "w") as h:
+                h.write("[1")
+            with self.assertLogs("unifimon", "ERROR"):
+                self.assertEqual(mon().proxy.resets, {})        # serult fajl: nem akadhat el rajta az indulas
 
     def test_local_py(self):
         f = EXAMPLE
