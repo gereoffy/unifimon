@@ -160,9 +160,14 @@ class State:
         if ver and d["ver"] and ver != d["ver"]:
             why += ", upgrade: %s → %s" % (d["ver"], ver)
         self.restarts[mac].append(now)
-        self.log(dict(t=now, ap=mac, apn=d["name"], type="restart", m=mac, hn=d["name"], id=None, ip=d["ip"], s=None, b=None, rssi=None, why=why))
+        self.log(now, mac, "restart", why, hn=d["name"], ip=d["ip"])
 
-    def log(self, e):
+    def log(self, now, mac, typ, why, port=None, **kw):
+        """uj esemeny; kw: ami elter az alapertektol. Az evlog.py es a felulet minden mezore szamit, ezert csak itt keszulhet"""
+        e = dict(t=now, ap=mac, apn=self.name(mac), type=typ, m=mac, hn=None, id=None, ip=None, s=None, b=None, rssi=None, why=why)
+        if port is not None:
+            e.update(port=port, hn="%s/%s" % (e["apn"], port))
+        e.update(kw)
         self.events.append(e)
         self.newev.append(e)
         if e["type"].startswith("port_"):
@@ -352,8 +357,7 @@ class State:
         self.fresh[key] = [now, {}]
         skipped = self.muted.pop(key, 0)
         why = " – ".join(x for x in (why, name, nb or o["nb"]) if x) + (" (%d more since then, not logged)" % skipped if skipped else "")
-        self.log(dict(t=now, ap=mac, apn=d["name"], type=typ, m=mac, hn="%s/%s" % (d["name"], o["i"]), id=None, s=None, b=None, rssi=None,
-                      ip=(self.devs.get(nbm or o["_nb"]) or {}).get("ip") or None, why=why, port=o["i"]))
+        self.log(now, mac, typ, why, o["i"], ip=(self.devs.get(nbm or o["_nb"]) or {}).get("ip") or None)
 
     def can_reset(self, p):
         """a port milyen resetje kerheto; uplinken es masik switch (vagy tobb UniFi eszkoz) fele semmi: egy egesz ag esne ki"""
@@ -365,8 +369,7 @@ class State:
         d = self.devs.get(mac) or self.blank(mac)
         p = next((p for p in d["ports"] if p["i"] == i), {})
         self.dirty.add(mac)
-        self.log(dict(t=time.time(), ap=mac, apn=d["name"], type="port_reset", m=mac, hn="%s/%s" % (d["name"], i), id=None, ip=None, s=None, b=None,
-                      rssi=None, why=" – ".join(x for x in (kind + " reset " + why, p.get("name"), p.get("nb")) if x), port=i))
+        self.log(time.time(), mac, "port_reset", " – ".join(x for x in (kind + " reset " + why, p.get("name"), p.get("nb")) if x), i)
 
     def port_devices(self, now, mac, d, i, nb, nbm, macs, ips):
         """linkvaltozas utan 3 percig: mi jelent meg a porton (egy sor eszkozonkent, meg egy, ha az IP-je is kiderul)"""
@@ -386,7 +389,7 @@ class State:
             e[1].append(num(x.get("vlan")))
 
         def out(m, ip, why):
-            self.log(dict(t=now, ap=mac, apn=d["name"], type="port_dev", m=m, hn="%s/%s" % (d["name"], i), id=None, ip=ip, s=None, b=None, rssi=None, why=why, port=i))
+            self.log(now, mac, "port_dev", why, i, m=m, ip=ip)
         if nb:
             if nbm not in seen:
                 seen[nbm] = True
@@ -428,9 +431,7 @@ class State:
                 why.append(s + txt(p[k]))
         hn, ident, ip = self.known.get(m, (None, None, None))
         ssid, band = self.vaps.get(mac, {}).get(p.get("vap"), (None, None))
-        e = dict(t=now, ap=mac, apn=d["name"], type=txt(typ), m=m, hn=hn, id=ident, ip=ip, s=ssid, b=band, rssi=num(p.get("avg_rssi")),
-                 why=", ".join(why))
-        self.log(e)
+        self.log(now, mac, txt(typ), ", ".join(why), m=m, hn=hn, id=ident, ip=ip, s=ssid, b=band, rssi=num(p.get("avg_rssi")))
         if typ == "sta_leave" and c and c["ap"] == mac and not c["w"]:
             self.drop(m)
 

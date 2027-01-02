@@ -542,12 +542,20 @@ class StateTest(unittest.TestCase):
             self.assertEqual([(e["type"], e["why"].split(" –")[0]) for e in list(self.s.events)[n:]], [("port_down", "link down"), ("port_up", "link up, 1G"), ("port_dev", "appeared: AP1")])
 
     def test_portesemenyek_megmaradnak(self):
-        e = lambda i, typ: dict(t=i, type=typ, ap=MAC)
         for i in range(1200):
-            self.s.log(e(i, "port_up" if i in (3, 500, 1190) else "failure"))
+            self.s.log(i, MAC, "port_up" if i in (3, 500, 1190) else "failure", "")
         self.s.delta()
         r = self.s.full()["events"]
         self.assertEqual((len(r), [x["t"] for x in r if x["type"] == "port_up"], r == sorted(r, key=lambda x: x["t"])), (302, [3, 500, 1190], True))
+
+    def test_esemeny_minden_mezoje_megvan(self):
+        """egy hianyzo mezon a naplo irasa, azzal egyutt az egesz szolgaltatas megallna"""
+        self.s.log(1798644000, MAC, "uj", "ok")
+        self.s.log(1798644000, MAC, "uj", "ok", 0, m="c1", ip="10.0.0.1")
+        l = [EventLog("x").line(e).rstrip("\n").split("\t") for e in self.s.events]
+        self.assertEqual(l, [["2026-12-30 16:20:00", "uj", MAC, "-", "-", "-", "-", "-", "AP1", "-", "ok"],
+                             ["2026-12-30 16:20:00", "uj", "c1", "AP1/0", "-", "10.0.0.1", "-", "-", "AP1", "-", "ok"]])
+        self.assertEqual([e.get("port") for e in self.s.events], [None, 0])
 
     def test_esemeny_csak_egyszer(self):
         """a most csatlakozo bongeszo teljes allapotaban nincs benne, ami a kovetkezo valtozasokkal ugyis megerkezik"""
