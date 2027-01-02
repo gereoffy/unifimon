@@ -672,6 +672,13 @@ class StateTest(unittest.TestCase):
         p = self.s.device("sw")["d"]["ports"][0]
         self.assertEqual((p["nb"], p["rst"], self.s.clients), ("AP1", ["link", "poe"], {}))
 
+    def test_azonos_nevu_szomszedok(self):
+        """a bongeszo a MAC alapjan tudja, melyikrol van szo"""
+        self.s.set_db({}, {m: dict(d, name="AP") for m, d in self.s.db.items()})
+        self.s.on_inform("", "sw", dict(lldp_table=[dict(local_port_idx=2, chassis_id=AP2.upper())], port_table=[
+            dict(port_idx=1, up=True, mac_table=[dict(mac=MAC, vlan=1)]), dict(port_idx=2, up=True), dict(port_idx=3, up=True, mac_table=[dict(mac="w1", vlan=1)])]))
+        self.assertEqual([(p["nb"], p["nbm"]) for p in self.s.device("sw")["d"]["ports"]], [("AP", MAC), ("AP", AP2), (None, None)])
+
     def test_reset_kerese_es_potlasa(self):
         with tempfile.TemporaryDirectory() as d:
             a = argparse.Namespace(voice_vlan=None, oui=None, event_log=os.path.join(d, "events.tsv"), tz="Europe/Budapest", upstream="127.0.0.1:1", interval=10)

@@ -177,8 +177,10 @@ const extra = c => [label(c) === c.m ? vend(c) : null, c.ip && !label(c).include
 const portClients = (d, i) => [...(byDev.get(d.mac) || [])].map(m => clients.get(m)).filter(c => c && c.port === i)
   .sort((a, b) => label(a).localeCompare(label(b), undefined, { numeric: true }));
 
+const neighbour = p => devs.get(p.nbm);       // MAC szerint: több eszköznek is lehet ugyanaz a neve
+
 function connected(d, p) {       // mi van a porton, soronként egy eszköz
-  const cl = portClients(d, p.i), x = p.nb && [...devs.values()].find(x => x.name === p.nb);
+  const cl = portClients(d, p.i), x = neighbour(p);
   const on = p.nb ? [p.nb + (x ? ` (${x.mn}, ${health(x)[1]}, ${x.n} clients)` : "")]
     : cl.slice(0, 20).map(c => [label(c), ...extra(c), "VLAN " + c.vls.join(", "), label(c).includes(c.m) ? null : c.m].filter(Boolean).join(" · "));
   if (cl.length > 20) on.push(`(and ${cl.length - 20} more)`);
@@ -269,7 +271,7 @@ function detail() {
     if (d.radios.length) out.push(el("h3", {}, "Radios"), table([["Band", r => r.b + " GHz"], ["Channel", r => r.ch, null, 1], ["Width", r => r.bw, null, 1], ["TX dBm", r => r.pw, null, 1], ["Utilisation %", r => r.cu, r => bar(r.cu, 100), 1], ["Clients", r => r.n, null, 1]], d.radios));
     if (d.ports.length && d.type === "usw") {
       const on = p => {       // eszközönként egy sor; névre kattintva megnyílik
-        const x = p.nb && [...devs.values()].find(x => x.name === p.nb), cl = p.nb ? [] : portClients(d, p.i), max = 5;
+        const x = neighbour(p), cl = p.nb ? [] : portClients(d, p.i), max = 5;
         if (p.nb) return x ? el("a", { onclick: go(x.mac) }, p.nb) : p.nb;
         if (!cl.length) return p.lldp || p.sfp || "–";
         return cl.slice(0, max).map(c => el("div", {}, el("a", { onclick: go(c.m) }, label(c)),

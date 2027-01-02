@@ -310,7 +310,7 @@ class State:
                               err=(num(p.get("rx_errors"), 0) + num(p.get("tx_errors"), 0)), n=n, nb=nb.get(i),
                               stp=txt(p.get("stp_state")), media=txt(p.get("media")), ldc=num(p.get("link_down_count")), lldp=lldp.get(i),
                               sfp=txt(" ".join(str(p.get(k) or "") for k in ("sfp_vendor", "sfp_part")).strip())
-                              if p.get("sfp_found") else None, _n=(now, tx, rx), _nb=nbm.get(i), _kn=len(known)))
+                              if p.get("sfp_found") else None, nbm=nbm.get(i), _n=(now, tx, rx), _kn=len(known)))
             if p.get("is_uplink") or nb.get(i) or known or n > MAXMACS:
                 continue            # UniFi eszkoz van mogotte: a kliensei ott latszanak
             for x in sorted(macs, key=lambda x: not x.get("ip")):       # telefon tobb VLAN-ban is latszik: az IP-s az elso
@@ -357,11 +357,11 @@ class State:
         self.fresh[key] = [now, {}]
         skipped = self.muted.pop(key, 0)
         why = " – ".join(x for x in (why, name, nb or o["nb"]) if x) + (" (%d more since then, not logged)" % skipped if skipped else "")
-        self.log(now, mac, typ, why, o["i"], ip=(self.devs.get(nbm or o["_nb"]) or {}).get("ip") or None)
+        self.log(now, mac, typ, why, o["i"], ip=(self.devs.get(nbm or o["nbm"]) or {}).get("ip") or None)
 
     def can_reset(self, p):
         """a port milyen resetje kerheto; uplinken es masik switch (vagy tobb UniFi eszkoz) fele semmi: egy egesz ag esne ki"""
-        if p["upl"] or p["_kn"] > 1 or (self.devs.get(p["_nb"]) or {}).get("type") not in (None, "", "uap"):
+        if p["upl"] or p["_kn"] > 1 or (self.devs.get(p["nbm"]) or {}).get("type") not in (None, "", "uap"):
             return []
         return ["link"] * p["up"] + ["poe"] * (p["poe"] is not None)
 
