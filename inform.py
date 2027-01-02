@@ -129,10 +129,16 @@ def encode(obj, key, like):
 
 
 # ---------- eszkozok, kulcsok, SSID-k a controller adatbazisabol ----------
-JS = ('var s={};db.site.find().forEach(function(x){s[x._id.str||x._id.toString()]=x.desc||x.name});'
-      'var r=[];db.device.find({},{mac:1,name:1,type:1,x_authkey:1,site_id:1,model:1,ip:1,port_overrides:1}).forEach('
+# utolso jelentkezes: a last_seen a controller ujrainditasakor elveszik, ezert a havi, napi, oras statisztika utolso rekordja is
+# kell hozza; csak az indexbol olvassuk (kb. 0,1 mp), es ha nincs ilyen, akkor kimarad
+JS = ('var N=function(x){return x==null?null:typeof x==="number"?x:Number(String(x).replace(/[^0-9]/g,""))},z={};'
+      'try{[["monthly","month"],["daily","day"],["hourly","hour"]].forEach(function(c){db.getSiblingDB("ace_stat").getCollection("stat_"+c[0])'
+      '.aggregate([{$match:{o:{$in:["ap","sw"]},datetime:{$gt:new Date(0)}}},{$project:{_id:0,oid:1,datetime:1}},{$group:{_id:"$oid",t:{$max:"$datetime"}}}],'
+      '{hint:"datetime_1_o_1_site_id_1_oid_1",maxTimeMS:5000}).forEach(function(x){z[x._id]=[x.t.getTime()/1000,c[1]]})})}catch(e){}'
+      'var s={};db.site.find().forEach(function(x){s[x._id.str||x._id.toString()]=x.desc||x.name});'
+      'var r=[];db.device.find({},{mac:1,name:1,type:1,x_authkey:1,site_id:1,model:1,ip:1,port_overrides:1,last_seen:1,connected_at:1}).forEach('
       'function(d){var p={};(d.port_overrides||[]).forEach(function(o){if(o.name)p[o.port_idx]=o.name});'
-      'r.push([d.mac,d.name||"",d.type||"",d.x_authkey||"",s[d.site_id]||"",d.model||"",d.ip||"",p])});'
+      'r.push([d.mac,d.name||"",d.type||"",d.x_authkey||"",s[d.site_id]||"",d.model||"",d.ip||"",p,d.last_seen?[N(d.last_seen),null]:z[d.mac]||null,N(d.connected_at)])});'
       'var w=[];db.wlanconf.find({},{name:1,security:1}).forEach(function(x){w.push([x.name,x.security||""])});'
       'print("@@"+JSON.stringify({d:r,w:w}))')
 
@@ -153,7 +159,7 @@ def load_db(port=27117, lxc=None):
             o = json.loads(m.group(1))
             return ({clean(n): sec for n, sec in o["w"] if n},
                     {x[0].lower(): dict(name=clean(x[1]), type=x[2], site=clean(x[4]), model=clean(x[5]), ip=clean(x[6]),
-                                        ports={str(k): clean(v) for k, v in x[7].items()},
+                                        ports={str(k): clean(v) for k, v in x[7].items()}, seen=x[8], conn=x[9],
                                         key=bytes.fromhex(x[3]) if re.fullmatch("[0-9a-fA-F]{32}", x[3]) else None)
                      for x in o["d"] if x[0]})
         err = "%s exit code %d" % (sh, r.returncode)     # kimenetet nem irunk ki, kulcs lehet benne

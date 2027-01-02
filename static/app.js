@@ -13,6 +13,23 @@ function el(tag, attrs, ...kids) {
 }
 const now = () => Date.now() / 1000 + skew;
 const dur = s => s == null ? "–" : s < 100 ? Math.round(s) + " s" : s < 5940 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d";
+// üzemidő az indulás idejéből (t0), hogy a rendezés ne függjön attól, ki mikor jelentkezett; offline eszköznél az utolsó ismert
+let tick = 0;
+const upt = x => x.t0 == null ? null : (x.iv && health(x)[0] === "off" ? x.t : tick) - x.t0;
+const stamp = t => new Date(t * 1000).toLocaleDateString("en-GB", { weekday: "short" }) + " " + new Date(t * 1000).toLocaleString("sv-SE");   // Thu 2026-12-31 00:29:05
+// vezetékesnél ez csak a MAC tábla bejegyzésének kora: a switch bármelyik portjának linkváltozása után mindenkié elölről indul
+const uptCell = x => x.t0 ? el("span", { "data-tip": x.w ? `in the switch's MAC table since ${stamp(x.t0)}; a link change on any port of the switch may restart it` : `${x.iv ? "started" : "connected"} ${stamp(x.t0)}` }, dur(upt(x))) : "–";
+const uptLine = x => x.t0 ? [dur(upt(x)), el("span", { class: "dim" }, `  ${x.w ? "in the MAC table " : ""}since ${stamp(x.t0)}`)] : "–";
+// Utolsó jelentkezés: amióta az unifimon fut, pontosan; előtte a controller adatbázisából (d.ls), ott lehet csak órára, napra, hónapra pontos
+const seenAt = d => d.t || (d.ls ? d.ls[0] : null);
+function seenText(d) {
+  if (d.t) return stamp(d.t);
+  if (!d.ls) return "unknown" + (d.lc ? ", last connected " + stamp(d.lc) : "");
+  const [t, p] = d.ls, iso = new Date(t * 1000).toISOString();
+  return p === "month" ? iso.slice(0, 7) : p === "day" ? iso.slice(0, 10) : p === "hour" ? `${stamp(t).slice(0, -6)}:00–${stamp(t + 3600).slice(-8, -6)}:00` : stamp(t);
+}
+const age = d => seenAt(d) == null ? (d.lc ? el("span", { "data-tip": "last seen: " + seenText(d) }, "–") : "–")
+  : health(d)[0] !== "off" && d.t ? dur(now() - d.t) : el("span", { "data-tip": "last seen: " + seenText(d) }, (!d.t && /day|month/.test(d.ls[1]) ? "~" : "") + dur(now() - seenAt(d)));
 const bps = b => { if (b == null) return "–"; b *= 8; return b < 1e3 ? "0" : b < 1e6 ? (b / 1e3).toFixed(0) + " k" : b < 1e9 ? (b / 1e6).toFixed(1) + " M" : (b / 1e9).toFixed(2) + " G"; };
 const link = k => k == null ? "–" : (k / 1000).toFixed(0);
 const speed = m => !m ? "–" : m >= 1000 ? m / 1000 + "G" : m + "M";
@@ -53,29 +70,29 @@ const sum = (a, f) => a.reduce((s, x) => s + (f(x) || 0), 0);
 const COLS = {
   ap: [
     ["AP", d => d.name, d => [dot(d), d.name]], ["State", hrank, d => health(d)[1]],
-    ["Age", d => d.t ? -d.t : -1e12, d => d.t ? dur(now() - d.t) : "–", 1, "time since the last report"],
+    ["Age", d => seenAt(d) ? -seenAt(d) : -1e12, age, 1, "time since the last report"],
     ["Clients", d => d.n, null, 1], chan("2.4"), chan("5"),
     ["2.4/5G", d => { const v = d.radios.map(r => r.cu).filter(x => x != null); return v.length ? Math.max(...v) : null; },
       d => bars([["2.4G", cu(d, "2.4")], ["5G", cu(d, "5")], ...(cu(d, "6") == null ? [] : [["6G", cu(d, "6")]])], "one"), 0, "channel utilisation, top: 2.4G (blue), bottom: 5G (orange)"],
-    loads, ["Uptime", d => d.up, d => dur(d.up), 1],
+    loads, ["Uptime", upt, uptCell, 1],
     ["Restarts", d => d.rs, restarts, 1, "in the last 24 hours"], ["Switch/port", swp, d => d.upl && d.upl.mac ? swLink(d.upl.mac, swp(d)) : nn(swp(d))],
     ["Model", d => d.mn], ["IP", d => ipn(d.ip), d => d.ip], ["Version", d => d.ver]],
   sw: [
     ["Switch", d => d.name, d => [dot(d), d.name]], ["State", hrank, d => health(d)[1]],
-    ["Age", d => d.t ? -d.t : -1e12, d => d.t ? dur(now() - d.t) : "–", 1, "time since the last report"],
+    ["Age", d => seenAt(d) ? -seenAt(d) : -1e12, age, 1, "time since the last report"],
     ["Ports", d => d.ports.filter(p => p.up).length, d => `${d.ports.filter(p => p.up).length} / ${d.ports.length}`, 1],
     ["PoE W", d => sum(d.ports, p => p.poe), d => sum(d.ports, p => p.poe).toFixed(1), 1],
     ["Clients", d => d.n, null, 1], loads, ["°C", d => d.temp, null, 1],
-    ["Uptime", d => d.up, d => dur(d.up), 1], ["Restarts", d => d.rs, restarts, 1, "in the last 24 hours"], ["Model", d => d.mn], ["IP", d => ipn(d.ip), d => d.ip], ["Version", d => d.ver]],
+    ["Uptime", upt, uptCell, 1], ["Restarts", d => d.rs, restarts, 1, "in the last 24 hours"], ["Model", d => d.mn], ["IP", d => ipn(d.ip), d => d.ip], ["Version", d => d.ver]],
   cl: [
     ["Client", c => c.nm || c.hn || vend(c) || c.m, c => cell(c, c.nm || c.hn || vend(c) || c.m)], ["Identity", c => c.id], ["SSID", c => c.s], ["AP", c => devName(c.ap)],
     ["Band", c => c.b, c => `${c.b}G`], ["Ch.", c => c.ch, null, 1], ["Wi-Fi", c => c.g, null, 1],
     ["Signal", c => c.sig, null, 1, "dBm"], ["Down", c => c.dn, c => bps(c.dn), 1, "current traffic to the client, bit/s"], ["Up", c => c.ul, c => bps(c.ul), 1, "current traffic from the client, bit/s"],
     ["Exp%", c => c.sat, null, 1, "Wi-Fi experience score reported by the AP"],
-    ["Uptime", c => c.up, c => dur(c.up), 1], ["VLAN", c => c.vl, null, 1], ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m]],
+    ["Uptime", upt, uptCell, 1], ["VLAN", c => c.vl, null, 1], ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m]],
   wd: [
     ["Client", cname, c => cell(c, cname(c))], ["Switch/port", wport, c => swLink(c.ap, wport(c))], ["Port name", c => c.pn], ["Type", c => c.ph ? "phone" : null], ["VLAN", c => c.vls.join(", "), null, 1, "untagged first, then tagged (voice)"],
-    ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m], ["Uptime", c => c.up, c => dur(c.up), 1]],
+    ["IP", c => ipn(c.ip), c => nn(c.ip)], ["MAC", c => c.m], ["Uptime", upt, uptCell, 1]],
   ev: [
     ["Time", e => e.t, e => typeof e.t === "string" ? e.t : new Date(e.t * 1000).toLocaleTimeString("en-GB")], ["Event", e => e.type, e => EV[e.type] || e.type],
     ["MAC", e => e.m], ["Hostname", e => e.hn], ["Identity", e => e.id], ["AP", e => e.apn], ["SSID", e => e.s], ["Band", e => e.b, e => e.b ? e.b + "G" : "–"], ["Signal", e => e.rssi, null, 1, "dBm"], ["Details", e => e.why], ["IP", e => e.ip]],
@@ -84,7 +101,9 @@ const EV = { restart: "↻ restart", port_down: "↓ port down", port_up: "↑ p
 const DEFSORT = { ap: [3, -1], sw: [0, 1], cl: [0, 1], wd: [1, 1], ev: [0, -1] };
 const ipn = ip => ip ? ip.split(".").reduce((a, x) => a * 256 + +x, 0) : null;
 
+const byMac = (x, y) => (x.mac || x.m) < (y.mac || y.m) ? -1 : 1;
 function rows() {
+  tick = now();         // egy rajzoláson belül mindenkinek ugyanaz a „most”
   const site = $("site").value, q = $("q").value.trim().toLowerCase();
   const okSite = m => !site || (devs.get(m) || {}).site === site;
   let r, text;
@@ -94,7 +113,8 @@ function rows() {
   else { const t = tab === "ap" ? "uap" : "usw"; r = [...devs.values()].filter(d => d.type === t && okSite(d.mac)); text = d => [d.name, d.mac, d.ip, d.model, d.mn, d.ver, swp(d), health(d)[1], ...Object.keys(d.ssid)]; }
   if (q && !(tab === "ev" && found)) r = r.filter(x => q.split(/\s+/).every(w => text(x).some(v => v != null && String(v).toLowerCase().includes(w))));
   const [i, dir] = sort[tab] || DEFSORT[tab], key = COLS[tab][i][1], num = v => v == null || v === "";
-  return r.map(x => [key(x), x]).sort(([a], [b]) => num(a) || num(b) ? num(a) - num(b) : dir * (typeof a === "string" ? a.localeCompare(b, undefined, { numeric: true }) : a - b)).map(x => x[1]);
+  const cmp = (a, b) => num(a) || num(b) ? num(a) - num(b) : dir * (typeof a === "string" ? a.localeCompare(b, undefined, { numeric: true }) : a - b);
+  return r.map(x => [key(x), x]).sort(([a, x], [b, y]) => cmp(a, b) || (tab === "ev" ? 0 : byMac(x, y))).map(x => x[1]);     // egyformáknál a MAC dönt, hogy ne cserélődjenek
 }
 
 function table(cols, data, onclick, onsort, cur) {
@@ -238,12 +258,12 @@ function detail() {
   if (c) {
     out.push(el("h2", {}, cname(c)), dl({ MAC: c.m, Vendor: c.v, IP: c.ip, Identity: c.id, [c.w ? "Switch/port" : "AP"]: el("a", { onclick: go(c.ap) }, c.w ? wport(c) : devName(c.ap)), "SSID": c.s,
       Band: c.w ? "wired" : `${c.b} GHz, channel ${nn(c.ch)}`, "Wi-Fi": c.g, Signal: c.sig && c.sig + " dBm", "Link rate down / up": c.w ? null : `${link(c.tx)} / ${link(c.rx)} Mbps`,
-      "Traffic down / up": c.w ? null : `${bps(c.dn)} / ${bps(c.ul)} bit/s`, Experience: c.sat != null ? c.sat + " %" : null, Uptime: dur(c.up), VLAN: c.w ? c.vls.join(", ") : c.vl, Type: c.ph ? "IP phone" : null, "Port name": c.pn }));
+      "Traffic down / up": c.w ? null : `${bps(c.dn)} / ${bps(c.ul)} bit/s`, Experience: c.sat != null ? c.sat + " %" : null, Uptime: uptLine(c), VLAN: c.w ? c.vls.join(", ") : c.vl, Type: c.ph ? "IP phone" : null, "Port name": c.pn }));
     const ev = events.filter(e => e.m === c.m).slice(-20).reverse();
     if (ev.length) out.push(el("h3", {}, "Events"), table(COLS.ev.filter(c => ["Time", "Event", "AP", "Details"].includes(c[0])), ev));
   } else {
-    out.push(el("h2", {}, dot(d), d.name), dl({ State: health(d)[1], "Last inform": d.t ? dur(now() - d.t) + (watching === d.mac ? " ago (live)" : ` ago (about every ${d.iv} s)`) : "none since start", Model: d.mn === d.model ? d.model : `${d.mn} (${d.model})`, IP: d.ip, MAC: d.mac, Site: d.site,
-      Version: d.ver, Uptime: dur(d.up), "Restarts in 24 h": d.rs ? `${d.rs}, last one ${dur(now() - d.rsl)} ago` : null, "CPU / memory": d.cpu != null ? `${pct(d.cpu)} / ${pct(d.mem)}` : null, Temperature: d.temp && d.temp + " °C",
+    out.push(el("h2", {}, dot(d), d.name), dl({ State: health(d)[1], "Last inform": health(d)[0] === "off" || !d.t ? [seenText(d), seenAt(d) ? el("span", { class: "dim" }, `  ${dur(now() - seenAt(d))} ago`) : null] : dur(now() - d.t) + (watching === d.mac ? " ago (live)" : ` ago (about every ${d.iv} s)`), Model: d.mn === d.model ? d.model : `${d.mn} (${d.model})`, IP: d.ip, MAC: d.mac, Site: d.site,
+      Version: d.ver, Uptime: uptLine(d), "Restarts in 24 h": d.rs ? `${d.rs}, last one ${dur(now() - d.rsl)} ago` : null, "CPU / memory": d.cpu != null ? `${pct(d.cpu)} / ${pct(d.mem)}` : null, Temperature: d.temp && d.temp + " °C",
       "Switch/port": d.upl && (d.upl.mac ? el("a", { onclick: go(d.upl.mac) }, swp(d)) : swp(d)),
       SSID: Object.entries(d.ssid).map(([k, v]) => `${k}: ${v}`).join(", ") }));
     if (d.radios.length) out.push(el("h3", {}, "Radios"), table([["Band", r => r.b + " GHz"], ["Channel", r => r.ch, null, 1], ["Width", r => r.bw, null, 1], ["TX dBm", r => r.pw, null, 1], ["Utilisation %", r => r.cu, r => bar(r.cu, 100), 1], ["Clients", r => r.n, null, 1]], d.radios));
@@ -262,7 +282,7 @@ function detail() {
         ["PoE W", p => p.poe, null, 1], ["MAC", p => p.n, null, 1], ["Errors", p => p.err, null, 1], ["Reset", null, resets(d)]],
         d.ports.filter(p => p.up || p.rst.length || d.rst && d.rst[0] === p.i)));
     }
-    const cl = [...(byDev.get(d.mac) || [])].map(m => clients.get(m)).filter(Boolean).sort((a, b) => cname(a).localeCompare(cname(b), undefined, { numeric: true }));
+    const cl = [...(byDev.get(d.mac) || [])].map(m => clients.get(m)).filter(Boolean).sort((a, b) => cname(a).localeCompare(cname(b), undefined, { numeric: true }) || byMac(a, b));
     if (cl.length) out.push(el("h3", {}, `Clients (${cl.length})`), table([["Client", cname, c => el("a", { onclick: go(c.m) }, cname(c))], ...(d.type === "usw" ? [["Port", c => c.port, null, 1], ["Port name", c => c.pn], ["VLAN", c => c.vls.join(", ")], ["IP", c => c.ip], ["MAC", c => c.m]] : [["SSID", c => c.s], ["Band", c => c.b], ["Signal", c => c.sig, null, 1], ["Down", c => c.dn, c => bps(c.dn), 1], ["Up", c => c.ul, c => bps(c.ul), 1], ["IP", c => c.ip]])], cl));
   }
   const y = box.scrollTop;

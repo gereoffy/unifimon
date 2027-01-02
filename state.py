@@ -25,6 +25,15 @@ def dur(s):
     return "%d s" % s if s < 100 else "%d min" % (s / 60) if s < 6000 else "%.1f h" % (s / 3600) if s < 172800 else "%d days" % (s / 86400)
 
 
+def since(old, oldup, now, up):
+    """Az indulas (csatlakozas) ideje, old, oldup: az elozo ertekek. Az uzemido egesz mp, es nem egyszerre jon mindenkitol (a switchek
+    MAC tablaja 15 mp-et is keshet): csak korabbi idopontra javitunk, vagy ha ujraindult, kulonben a sorrend allandoan valtozna"""
+    if up is None:
+        return old
+    t = now - up
+    return t if old is None or t < old - 3 or (t > old + 3 and up < (oldup or 0)) else old
+
+
 def gen(s):
     for k, n in (("is_11be", 7), ("is_11ax", 6), ("is_11ac", 5), ("is_11n", 4)):
         if s.get(k):
@@ -56,6 +65,7 @@ class State:
         self.portev = collections.deque(maxlen=300)     # a portvaltozasok kulon is: a sok wifis esemeny kiszoritana oket
         self.newev, self.dirty = [], set()
         self.vaps = {}                              # AP MAC -> {vap neve: (ssid, sav)}
+        self.fullup = {}                    # eszkoz MAC -> uzemido az utolso teljes informban
         self.cr, self.poked = {}, {}        # eszkoz MAC -> (ip, udp port), ahol azonnali jelentkezesre kerheto; mikor kertuk
         self.fresh = {}                     # (switch MAC, port) -> [utolso linkvaltozas ideje, {azota latott MAC: volt-e IP-je}]
         self.portlog, self.muted = collections.defaultdict(collections.deque), collections.Counter()
@@ -69,11 +79,12 @@ class State:
         self.wlans, self.db = wlans, db
         for mac, d in db.items():
             x = self.devs.get(mac) or self.blank(mac)
-            x.update(name=d["name"] or mac, site=d["site"], type=d["type"], model=d["model"], ip=x["ip"] or d["ip"])
+            x.update(name=d["name"] or mac, site=d["site"], type=d["type"], model=d["model"], ip=x["ip"] or d["ip"],
+                     ls=d.get("seen"), lc=d.get("conn"))       # a controller szerint: [utolso jelentkezes, pontossaga]; utolso csatlakozas
             self.dirty.add(mac)
 
     def blank(self, mac):
-        x = self.devs[mac] = dict(mac=mac, name=mac, site="", type="", model="", ip="", ver=None, up=None, t=None,
+        x = self.devs[mac] = dict(mac=mac, name=mac, site="", type="", model="", ip="", ver=None, up=None, t0=None, t=None, ls=None, lc=None,
                                   tf=None, iv=90, cpu=None, mem=None, temp=None, sat=None, n=0, ssid={}, radios=[],
                                   ports=[], upl=None)
         return x
@@ -106,6 +117,8 @@ class State:
         if j.get("inform_as_notif"):
             self.event(now, mac, d, j)
             return
+        d["t0"] = since(d["t0"], self.fullup.get(mac), now, num(j.get("uptime")))      # esemenybol nem: az keshet
+        self.fullup[mac] = d["up"]
         s = j.get("system-stats") or {}
         d["cpu"], d["mem"] = num(s.get("cpu"), d["cpu"]), num(s.get("mem"), d["mem"])
         t = [num(x.get("value")) for x in j.get("temperatures") or [] if num(x.get("value"))]
@@ -185,8 +198,9 @@ class State:
             self.dirty.add(c["ap"])
         return c
 
-    def put(self, c):
-        self.drop(c["m"])
+    def put(self, now, c):
+        old = self.drop(c["m"]) or {}
+        c["t0"] = since(old.get("t0"), old.get("up"), now, c["up"])
         c["v"], c["nm"] = self.oui.get(c["m"]), self.local_name(c["ip"])
         self.clients[c["m"]] = c
         self.of[c["ap"]].add(c["m"])
@@ -225,7 +239,7 @@ class State:
                 tx, rx = num(s.get("tx_bytes")), num(s.get("rx_bytes"))
                 dn, ul = rates(old if old and old["ap"] == mac else None, now, tx, rx)
                 sig = num(s.get("signal"))
-                self.put(dict(m=m, ap=mac, w=0, s=essid, b=BAND.get(v.get("radio"), "?"), ch=num(v.get("channel")),
+                self.put(now, dict(m=m, ap=mac, w=0, s=essid, b=BAND.get(v.get("radio"), "?"), ch=num(v.get("channel")),
                               ip=txt(s.get("ip")), hn=txt(s.get("hostname")), id=txt(s.get("1x_identity")),
                               sig=sig if sig and sig < 0 else None, tx=num(s.get("tx_rate")), rx=num(s.get("rx_rate")),
                               dn=dn, ul=ul, up=up, vl=num(s.get("vlan_id")), sat=num(s.get("satisfaction")),
@@ -296,7 +310,7 @@ class State:
             if c and (not c["w"] or (c["ap"] != mac and c["_n1"] <= n)):
                 continue            # wifis kliens, vagy egy kozelebbi switch porton mar latszik
             ip = txt(x.get("ip")) or ips.get(m)
-            self.put(dict(m=m, ap=mac, w=1, s=None, b=None, ch=None, ip=ip, hn=txt(x.get("hostname")), id=None,
+            self.put(now, dict(m=m, ap=mac, w=1, s=None, b=None, ch=None, ip=ip, hn=txt(x.get("hostname")), id=None,
                           sig=None, tx=None, rx=None, dn=None, ul=None, up=num(x.get("uptime")), vl=vlans[0] if vlans else None, vls=vlans,
                           ph=self.phone(m, ip, vlans), pn=names.get(str(i)), sat=None, g=None, port=i, _a=now, _n=None, _n1=n))
             seen.add(m)

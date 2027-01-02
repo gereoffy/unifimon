@@ -531,6 +531,30 @@ class StateTest(unittest.TestCase):
         self.ap(MAC, dict(mac="C0:74:AD:01:02:03", uptime=5))
         self.assertEqual(self.s.device(MAC)["c"][0]["v"], "Grandstream")
 
+    def test_uzemido_sorrendje(self):
+        """ket AP 1 mp elteressel indult, a jelenteseik felvaltva jonnek: az indulas ideje nem valtozhat tole"""
+        with mock.patch("state.time.time") as t:
+            seen = set()
+            for k in range(12):
+                for mac, boot, off in ((MAC, 1000.4, 0), (AP2, 1001.2, 6.3)):
+                    t.return_value = 5000 + 10.05 * k + off
+                    self.s.on_inform("", mac, dict(uptime=int(t.return_value - boot), vap_table=[dict(essid="eduroam", radio="na", radio_name="ra0", channel=36, sta_table=[
+                        dict(mac="c" + mac, uptime=int(t.return_value - boot))])]))
+                seen.add(tuple(self.s.devs[m]["t0"] for m in (MAC, AP2)) + tuple(self.s.clients["c" + m]["t0"] for m in (MAC, AP2)))
+            self.assertEqual(len(seen), 1)
+            self.s.on_inform("", MAC, dict(uptime=10, inform_as_notif=True))            # keson jovo esemeny nem szamit
+            self.assertEqual(self.s.devs[MAC]["t0"], min(seen)[0])
+            self.s.on_inform("", MAC, dict(uptime=30, vap_table=[]))                    # ujraindult
+            self.assertEqual(self.s.devs[MAC]["t0"], t.return_value - 30)
+            self.s.set_db({}, dict(self.s.db, sw=dict(self.s.db["sw"], seen=[1700000000, "day"], conn=1690000000)))
+            self.assertEqual([self.s.device("sw")["d"][k] for k in ("t", "ls", "lc")], [None, [1700000000, "day"], 1690000000])
+            T = []                                                                      # a switch MAC tablaja kesve frissul
+            for now, up in ((9000, 480), (9007, 480), (9013, 480), (9020, 500), (9027, 500), (9035, 5), (9045, 15)):
+                t.return_value = now
+                self.s.on_inform("", "sw", dict(port_table=[dict(port_idx=1, up=True, mac_table=[dict(mac="pc", uptime=up)])]))
+                T.append(self.s.clients["pc"]["t0"])
+            self.assertEqual(T, [8520] * 5 + [9030] * 2)
+
     def test_ujraindulas(self):
         with mock.patch("state.time.time") as t:
             def inf(at, up, **kw):
