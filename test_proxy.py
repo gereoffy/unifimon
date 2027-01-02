@@ -4,12 +4,14 @@ Futtatas: python3 -m unittest -v test_proxy"""
 import argparse, asyncio, gzip, importlib.util, json, os, struct, tempfile, time, unittest
 from unittest import mock
 
+import tornado.httpserver, tornado.testing, tornado.web, tornado.websocket
+
 from evlog import COLS, EventLog, norm
 from inform import DEFKEY, content_length, decode, encode, unsnappy
 from oui import Oui
 from proxy import RESET_START, RESET_WAIT, Proxy, Reset, port_off
 from state import State
-from unifimon import Monitor
+from unifimon import Monitor, Socket
 
 _spec = importlib.util.spec_from_file_location("local_example", os.path.join(os.path.dirname(os.path.abspath(__file__)), "local.example.py"))
 EXAMPLE = importlib.util.module_from_spec(_spec)
@@ -724,6 +726,40 @@ class StateTest(unittest.TestCase):
             for i in range(3):
                 self.ap(MAC, dict(mac="c1", uptime=5, ip="10.0.0.%d" % i))
         self.assertEqual((len(c.output), self.s.clients["c1"]["nm"], self.s.clients["c1"]["ip"]), (1, None, "10.0.0.2"))
+
+
+class WebTest(unittest.IsolatedAsyncioTestCase):
+    async def test_lassu_bongeszo(self):
+        """aki nem olvas, annal gyulik a kuldenivalo, es lezarjuk; aki olvas, annal elfogy"""
+        mon = mock.Mock(sockets=set())
+        mon.state.full.return_value, mon.status.return_value = {}, {}
+        sock, port = tornado.testing.bind_unused_port()
+        srv = tornado.httpserver.HTTPServer(tornado.web.Application([("/ws", Socket, dict(mon=mon, auth=None))]))
+        srv.add_sockets([sock])
+        self.addCleanup(srv.stop)
+        url = "ws://127.0.0.1:%d/ws" % port
+        good = await tornado.websocket.websocket_connect(url)
+        a, = mon.sockets
+        slow = await tornado.websocket.websocket_connect(url)
+        b, = mon.sockets - {a}
+        await good.read_message()
+        msg = os.urandom(1 << 19).hex()                 # 1 MB, a tomorites sem viszi 500 kB ala
+        with mock.patch("unifimon.MAXQUEUE", 8 << 20), mock.patch.object(a, "close") as ca, mock.patch.object(b, "close") as cb:
+            for i in range(40):
+                a.push(msg)
+                b.push(msg)
+                self.assertEqual(len(await asyncio.wait_for(good.read_message(), 5)), len(msg))
+                if cb.called:
+                    break
+            await asyncio.sleep(.05)
+            self.assertEqual((ca.called, a.queued, cb.called, b.queued > 0), (False, 0, True, True))
+        b.ws_connection.stream.close()                  # megszakadt: ami nem ment ki, az sem szamit tovabb
+        await asyncio.sleep(.05)
+        self.assertEqual((b.queued, mon.sockets), (0, {a}))
+        b.push(msg)
+        self.assertEqual(b.queued, 0)
+        good.close()
+        slow.close()
 
 
 class EventLogTest(unittest.IsolatedAsyncioTestCase):

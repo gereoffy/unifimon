@@ -9,7 +9,7 @@ controller only what it needs (see proxy.py).
 By default the page is reachable locally only; any other address needs --auth-file or --no-auth.
 Defaults for the options and your own device names can be given in local.py, see local.example.py.
 """
-import argparse, asyncio, base64, hmac, importlib.util, json, logging, os, socket, time
+import argparse, asyncio, base64, functools, hmac, importlib.util, json, logging, os, socket, time
 
 import tornado.web
 import tornado.websocket
@@ -22,6 +22,7 @@ from state import State
 HERE = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger("unifimon")
 POKE = b"\x88\x88" + bytes(18)          # a controller ezzel az UDP csomaggal keri az eszkozt azonnali jelentkezesre
+MAXQUEUE = 64 << 20                     # ennyi meg el nem kuldott adatnal (tomorites elott) tul lassu a bongeszo
 
 
 def load_local(path=os.path.join(HERE, "local.py")):
@@ -228,20 +229,26 @@ class Socket(Auth, tornado.websocket.WebSocketHandler):
         return {}
 
     def open(self):
-        self.busy, self.finding, self.watch = None, False, None
+        self.queued, self.finding, self.watch = 0, False, None
         self.push(json.dumps(dict(self.mon.state.full(), full=1, status=self.mon.status(), now=time.time()),
                              ensure_ascii=False, separators=(",", ":")))
         self.mon.sockets.add(self)
 
     def push(self, msg):
-        if self.busy and not self.busy.done() and self.ws_connection and \
-                self.ws_connection.stream._write_buffer and len(self.ws_connection.stream._write_buffer) > 16 << 20:
+        if self.queued > MAXQUEUE:
             return self.close()             # tul lassu bongeszo: ujracsatlakozik, es friss teljes allapotot kap
         try:
-            self.busy = asyncio.ensure_future(self.write_message(msg))
-            self.busy.add_done_callback(lambda f: f.cancelled() or f.exception())
+            f = asyncio.ensure_future(self.write_message(msg))
         except tornado.websocket.WebSocketClosedError:
-            self.on_close()
+            return self.on_close()
+        self.queued += len(msg)
+        f.add_done_callback(functools.partial(self.sent, len(msg)))
+
+    def sent(self, n, f):
+        """kiment (vagy a kapcsolattal egyutt elveszett) n karakter"""
+        self.queued -= n
+        if not f.cancelled():
+            f.exception()
 
     async def on_message(self, m):
         """{"watch": switch MAC vagy null}: nyitott panel; {"reset": [switch MAC, port, "link" vagy "poe"]};
