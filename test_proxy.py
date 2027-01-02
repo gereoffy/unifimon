@@ -529,8 +529,18 @@ class StateTest(unittest.TestCase):
         e = lambda i, typ: dict(t=i, type=typ, ap=MAC)
         for i in range(1200):
             self.s.log(e(i, "port_up" if i in (3, 500, 1190) else "failure"))
+        self.s.delta()
         r = self.s.full()["events"]
         self.assertEqual((len(r), [x["t"] for x in r if x["type"] == "port_up"], r == sorted(r, key=lambda x: x["t"])), (302, [3, 500, 1190], True))
+
+    def test_esemeny_csak_egyszer(self):
+        """a most csatlakozo bongeszo teljes allapotaban nincs benne, ami a kovetkezo valtozasokkal ugyis megerkezik"""
+        ev = lambda i: self.s.on_inform("", MAC, dict(inform_as_notif=True, notif_payload=json.dumps(dict(event_type="failure", mac="c%d" % i))))
+        m = lambda o: [e["m"] for e in o["events"]]
+        ev(1)
+        self.s.delta()
+        ev(2)
+        self.assertEqual((m(self.s.full()), m(self.s.delta()), m(self.s.full())), (["c1"], ["c2"], ["c1", "c2"]))
 
     def test_tipusnev(self):
         for m in (MAC, AP2):

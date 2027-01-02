@@ -457,7 +457,10 @@ class State:
         return dict(d=d, c=[self.pub(c) for c in cl])
 
     def recent(self):
-        ev = list(self.events)[-300:]
+        """az utolso esemenyek egy most csatlakozo bongeszonek. Ami meg a kovetkezo delta()-ra var, az abban megy ki, es itt
+        kimarad: kulonben ketszer kapna meg"""
+        ev = list(self.events)
+        ev = ev[:max(0, len(ev) - len(self.newev))][-300:]
         t = ev[0]["t"] if ev else 0
         return [e for e in self.portev if e["t"] < t] + ev
 
