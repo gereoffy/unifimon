@@ -167,8 +167,8 @@ class Proxy:
             out += d[:-2]
 
     # ---------- dontes ----------
-    def why_forward(self, d, j, key, now):
-        """miert kell ezt az informot a controllernek is megkapnia; None: nem kell"""
+    def why_forward(self, d, j, watch, key, now):
+        """miert kell ezt az informot a controllernek is megkapnia; None: nem kell. watch: watched(j)"""
         if key is None or key == DEFKEY or j.get("default"):
             return "not adopted"
         if j.get("inform_as_notif"):
@@ -177,7 +177,7 @@ class Proxy:
             return "no template"
         if now + d.step / 2 >= d.due:
             return "due"
-        if watched(j) != d.watch:
+        if watch != d.watch:
             return "state change"
         new = j.keys() - d.keys
         if new:
@@ -193,6 +193,7 @@ class Proxy:
             j, key = decode(body, self.keys_of(mac))
             if not isinstance(j, dict):
                 raise ValueError("nem objektum")
+            watch = watched(j)                  # itt derul ki, ha a tartalma nem olyan szerkezetu, amilyenre a dontes szamit
         except Exception as e:                  # barmi baj: valtozatlanul tovabb
             self.stat["undecodable"] += 1
             if isinstance(e, KeyError):
@@ -203,7 +204,7 @@ class Proxy:
         if not notif:
             d.step = min(90, max(self.interval, now - d.last)) if d.last else self.interval
             d.last = now
-        why, out = self.why_forward(d, j, key, now), None
+        why, out = self.why_forward(d, j, watch, key, now), None
         if mac in self.resets and why not in ("not adopted", "event"):
             out = await self.work(self.resets[mac], d, mac, j, key, head, body, now)
         if out is not None:
@@ -220,7 +221,7 @@ class Proxy:
                 if why == "due":           # az allapotkijelzes controller nelkul is eljen; legkozelebb ujra probaljuk
                     out = self.local(d, key, body)
             else:
-                out = self.answer(d, j, key, notif, h, b, now)
+                out = self.answer(d, j, watch, key, notif, h, b, now)
         try:
             self.on_inform(ip, mac, j, self.interval if d.noop else None)
         except Exception:
@@ -249,8 +250,8 @@ class Proxy:
         b = encode(o, key, body)
         return LOCAL_HEAD % len(b) + b
 
-    def answer(self, d, j, key, notif, h, b, now):
-        """a controller valaszanak feldolgozasa; csak az idoszakos noop interval mezojet irjuk at"""
+    def answer(self, d, j, watch, key, notif, h, b, now):
+        """a controller valaszanak feldolgozasa; csak az idoszakos noop interval mezojet irjuk at. watch: watched(j)"""
         raw = h + b
         try:
             o, k = decode(b, [key])
@@ -271,7 +272,7 @@ class Proxy:
         d.ask = {f: o[f] for f in ASK if o.get(f)}
         d.noop = {k: [] if k in ASK else v for k, v in o.items()}
         d.due = now + iv
-        d.watch = watched(j)
+        d.watch = watch
         if iv <= self.interval:
             return raw
         nb = encode(self.reply(d), k, b)
@@ -280,7 +281,8 @@ class Proxy:
     # ---------- PoE es link reset ----------
     async def work(self, r, d, mac, j, key, head, body, now):
         """a reset kovetkezo lepese -> valasz a switchnek; None: nincs teendo, az inform a szokasos uton megy"""
-        p = next((p for p in j.get("port_table") or [] if p.get("port_idx") == r.port), None)
+        ports = j.get("port_table")
+        p = next((p for p in ports if isinstance(p, dict) and p.get("port_idx") == r.port), None) if isinstance(ports, list) else None
         if p is None or r.busy:
             return None
         if r.step == "start" and p.get("is_uplink"):
@@ -318,7 +320,7 @@ class Proxy:
         h, b = await self.forward(resize(head, len(req)), req)
         o, k = decode(b, [key])
         if not isinstance(o, dict) or o.get("_type") != "setparam" or not isinstance(o.get("system_cfg"), str):
-            return self.answer(d, j, key, False, h, b, now)     # mas varakozott a sorban: az is menjen at, aztan ujra
+            return self.answer(d, j, watched(j), key, False, h, b, now)     # mas varakozott a sorban: az is menjen at, aztan ujra
         d.noop = None
         if r.step == "start":
             cfg = port_off(o["system_cfg"], r.port)

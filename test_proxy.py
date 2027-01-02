@@ -192,6 +192,15 @@ class ProxyTest(ProxyBase):
         h, _ = await self.post(b"szemet")
         self.assertTrue(h.startswith(b"HTTP/1.1 404"))
 
+    async def test_varatlan_szerkezet(self):
+        """ami dekodolhato, de nem olyan, amilyenre a dontes szamit, az is valtozatlanul megy tovabb, es a valasz is"""
+        await self.post(inform())
+        for kw in (dict(vap_table=["x"]), dict(vap_table=7)):
+            req = inform(**kw)
+            _, b = await self.post(req)
+            self.assertEqual((self.c.got[-1][1], decode(b, [KEY])[0]), (req, NOOP), kw)
+        self.assertEqual((len(self.c.got), len(self.seen)), (3, 1))
+
     async def test_adoptalatlan_eszkoz(self):
         self.c.reply = lambda j, b: (200, encode(NOOP, DEFKEY, b))
         for _ in range(2):
@@ -312,6 +321,13 @@ class ResetTest(ProxyBase):
         self.assertEqual(len(self.ev), 2)
         self.p.expire_resets(time.time() + RESET_START + 5)
         self.assertEqual([e[3] for e in self.ev], ["failed: this is the uplink", "failed: the configuration has no such port", "failed: no answer for 90 s"])
+
+    async def test_varatlan_port_table(self):
+        await self.sw()
+        self.start("poe")
+        for ports in (["x"], 7):                                                # a reset var, az inform a szokasos uton megy
+            _, b = await self.post(inform(port_table=ports))
+            self.assertEqual((decode(b, [KEY])[0]["_type"], list(self.p.resets)), ("noop", [MAC]), ports)
 
     def test_port_off(self):
         self.assertEqual(port_off(OFF.replace("disabled", "enabled"), 7), OFF)
