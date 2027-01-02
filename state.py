@@ -291,7 +291,7 @@ class State:
             n = num(p.get("mac_table_count"), len(macs))
             tx, rx = num(p.get("tx_bytes")), num(p.get("rx_bytes"))
             dn, ul = rates(old.get(i), now, tx, rx)
-            known = [m for m in (str(x.get("mac") or "").lower() for x in macs) if m in self.db]
+            known = sorted({m for m in (str(x.get("mac") or "").lower() for x in macs) if m in self.db})     # VLAN-onkent kulon sor
             if i not in nb and len(known) == 1 and not p.get("is_uplink"):
                 nb[i], nbm[i] = txt(self.name(known[0])), known[0]
             up = bool(p.get("up"))

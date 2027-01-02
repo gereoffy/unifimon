@@ -657,6 +657,13 @@ class StateTest(unittest.TestCase):
             t(6, "s2"), t(7, MAC, AP2), t(8, "x", is_uplink=True)]))
         self.assertEqual([p["rst"] for p in self.s.device("sw")["d"]["ports"]], [["link"], ["link", "poe"], ["poe"], [], ["link", "poe"], [], [], []])
 
+    def test_unifi_eszkoz_tobb_vlanban(self):
+        """a MAC tablaban VLAN-onkent kulon sor van: ettol meg egy eszkoz van a porton, nem ketto"""
+        self.s.on_inform("", "sw", dict(port_table=[dict(port_idx=5, up=True, poe_good=True, poe_power="9",
+                                                         mac_table=[dict(mac=MAC, vlan=1), dict(mac=MAC, vlan=5)])]))
+        p = self.s.device("sw")["d"]["ports"][0]
+        self.assertEqual((p["nb"], p["rst"], self.s.clients), ("AP1", ["link", "poe"], {}))
+
     def test_reset_kerese_es_potlasa(self):
         with tempfile.TemporaryDirectory() as d:
             a = argparse.Namespace(voice_vlan=None, oui=None, event_log=os.path.join(d, "events.tsv"), tz="Europe/Budapest", upstream="127.0.0.1:1", interval=10)
