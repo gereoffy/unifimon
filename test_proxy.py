@@ -360,6 +360,22 @@ class StateTest(unittest.TestCase):
         self.assertEqual(self.s.events[-1]["type"], "sta_leave")
         self.assertEqual(self.s.devs[MAC]["radios"][0]["cu"], 40)       # az esemeny nem torli a radio adatokat
 
+    def test_kiesett_eszkoz_kliensei(self):
+        """ha egy eszkoz elhallgat, a kliensei addig maradnak, amig a feluleten "offline" nem lesz (itt 3 * 90 + 10 mp)"""
+        with mock.patch("state.time.time") as t:
+            t.return_value = 1798644000
+            self.ap(MAC, dict(mac="c1", uptime=5))
+            self.ap(AP2, dict(mac="c2", uptime=5))
+            self.s.on_inform("", "sw", dict(port_table=[dict(port_idx=1, up=True, mac_table=[dict(mac="w1", vlan=1)])]))
+            t.return_value += 270
+            self.ap(AP2, dict(mac="c2", uptime=275))
+            self.s.delta()
+            self.s.expire(t.return_value + 9)
+            self.assertEqual((set(self.s.clients), self.s.delta()), ({"c1", "c2", "w1"}, None))
+            self.s.expire(t.return_value + 10)
+            self.assertEqual(set(self.s.clients), {"c2"})                       # aki jelentkezik, annak a kliensei maradnak
+            self.assertEqual({(x["d"]["mac"], x["d"]["n"], len(x["c"])) for x in self.s.delta()["devs"]}, {(MAC, 0, 0), ("sw", 0, 0)})
+
     def test_vezetekes(self):
         port = lambda i, *m, **k: dict(k, port_idx=i, up=True, speed=1000, mac_table=[dict(mac=x, vlan=1) for x in m])
         self.ap(MAC, dict(mac="c1", uptime=1))

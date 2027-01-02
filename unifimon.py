@@ -158,6 +158,7 @@ class Monitor:
                 await asyncio.sleep(0.5)
             notify("WATCHDOG=1")
             self.proxy.expire_resets(time.time())
+            self.state.expire(time.time())
             if time.time() - self.tload > 900:      # atnevezes, uj SSID, portnev a controllerben
                 self.want_reload()
             n += 1

@@ -205,6 +205,14 @@ class State:
         self.clients[c["m"]] = c
         self.of[c["ap"]].add(c["m"])
 
+    def expire(self, now):
+        """a kiesett eszkoz kliensei: amint a feluleten "offline" lesz (3 * iv + 10 mp, lasd app.js health), nem tudunk roluk
+        semmit. Kulonben orokre ott maradnanak, es a switch mogotti gepet egy tavolabbi switch sem vehetne at"""
+        for mac, ms in list(self.of.items()):
+            if ms and now - self.devs[mac]["t"] >= self.devs[mac]["iv"] * 3 + 10:
+                for m in list(ms):
+                    self.drop(m)
+
     def remember(self, m):
         """nev, azonosito, IP megjegyzese lecsatlakozas utanra is; ami most hianyzik, az a regi marad"""
         c, old = self.clients[m], self.known.pop(m, (None, None, None))
