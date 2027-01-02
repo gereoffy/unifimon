@@ -42,8 +42,8 @@ def gen(s):
 
 
 def rates(old, t, tx, rx):
-    """bajt/s az elozo minta ota; elso mintanal vagy szamlalo-nullazasnal None"""
-    if old and old["_n"] and tx is not None and rx is not None:
+    """bajt/s az elozo minta ota; elso mintanal, hianyzo szamlalonal vagy szamlalo-nullazasnal None"""
+    if old and old["_n"] and None not in (tx, rx, *old["_n"]):
         t0, tx0, rx0 = old["_n"]
         if t - t0 >= 1 and tx >= tx0 and rx >= rx0:
             return round((tx - tx0) / (t - t0)), round((rx - rx0) / (t - t0))

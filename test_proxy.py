@@ -418,6 +418,16 @@ class StateTest(unittest.TestCase):
                 p = self.s.devs["sw"]["ports"][0]
             self.assertEqual((p["tx"], p["rx"]), (100, 200))
 
+    def test_hianyzo_szamlalo(self):
+        """ha egy jelentesbol kimarad a bajtszamlalo, a kovetkezok nem akadhatnak el rajta"""
+        with mock.patch("state.time.time") as t:
+            for at, kw in ((0, {}), (10, dict(tx_bytes=1000, rx_bytes=2000)), (20, dict(tx_bytes=3000, rx_bytes=2500))):
+                t.return_value = 1798644000 + at
+                self.ap(MAC, dict(mac="c1", uptime=at + 1, **kw))
+                self.s.on_inform("", "sw", dict(port_table=[dict(port_idx=1, up=True, **kw)]))
+                c, p = self.s.clients["c1"], self.s.devs["sw"]["ports"][0]
+                self.assertEqual((c["dn"], c["ul"], p["tx"], p["rx"]), (200, 50, 200, 50) if at == 20 else (None,) * 4)
+
     def test_bokes_keses_elott(self):
         t0 = 1798644000
         with mock.patch("state.time.time") as t:
